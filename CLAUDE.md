@@ -26,15 +26,25 @@ Estado y pendientes: **ROADMAP.md** (leer antes de trabajar; actualizar al cerra
   (Office/texto/imágenes; usa el orden de lectura de `markdown.reading_order`), `markdown.py`
   (PDF→Markdown: orden XY, encabezados, tablas validadas, OCR, división), `tools.py`
   (compresión/OCR por páginas o regiones/cifrado/lotes con escritura atómica), `sign.py` (firmas
-  PAdES con pyHanko: PKCS#12, autofirmado, validación), `compare.py` (diferencias de texto y
-  visuales, informe lado a lado), `compat.py`.
-- `worker.py`: proceso aparte para OCR, conversiones, lotes y comparación (protocolo
+  PAdES con pyHanko: PKCS#12, autofirmado, sello de tiempo RFC 3161, validación con vigencia y
+  OCSP/CRL opcional), `compare.py` (diferencias de texto y visuales, informe lado a lado), `compat.py`.
+- `desktop.py` (sin Qt): recientes freedesktop (`recently-used.xbel`) y KDE (`RecentDocuments`).
+  `app.py`: CLI (`--batch`, `--headless`, `--list-ops`, `--new-session`). `APP_ID` en `__init__.py`.
+- `worker.py`: proceso aparte para OCR, conversiones, lotes, comparación, firma con TSA y validación
+  en línea; el trabajo llega por **stdin** en JSON (nunca por argv: contraseñas). Protocolo
   PROGRESS/SUB/ITEM/RESULT/CANCELED/ERROR; SIGTERM = cancelar: solo marca y se comprueba en cada
   mensaje de progreso, porque una excepción dentro de una llamada de C de MuPDF se pierde).
 - `ui/`: `mainwindow.py` (barra superior, cinta, barra inferior, acciones), `docview.py`
   (controlador por documento), `viewer.py` (visor virtualizado), `render.py` (render bajo demanda
   + LRU dentro de un presupuesto compartido por todas las pestañas), `inspector.py` (panel de
-  propiedades), `panels.py`, `editors.py`, `dialogs.py`, `home.py`, `theme.py`, `icons.py`, `tasks.py`.
+  propiedades), `panels.py`, `editors.py`, `dialogs.py` (incl. `PreferencesDialog`), `home.py`,
+  `theme.py`, `icons.py`, `tasks.py`. Atajos: `MainWindow.shortcut_spec()` (id → QAction en
+  `actions_by_id`; personalizados en QSettings `shortcuts/<id>`). Preferencias: claves `prefs/*`, `sign/*`;
+  sesión: `session/*` (se guarda en `closeEvent`).
+- `packaging/`: `.desktop`, metainfo, menú de Dolphin; `rpm/` (spec, `build.sh`, `verify.sh` instala,
+  actualiza y desinstala de verdad en raíz privada con `unshare`); `flatpak/` (manifiesto,
+  `gen_python_deps.py`, `build-bundle.sh` construye y prueba con `flatpak build`). Fidelidad Office:
+  `tests/fidelity.py` (circuito real con LibreOffice).
 
 ## Invariantes técnicas (no romper)
 - **Toda modificación del PDF pasa por `Document.edit(nombre, fn, pages)`** (operación del journal
@@ -62,5 +72,10 @@ Estado y pendientes: **ROADMAP.md** (leer antes de trabajar; actualizar al cerra
 - Firmas digitales: se firma/valida sobre los bytes del archivo en disco si no hay cambios
   (reescribir con `save` invalida las firmas; «Guardar como» sin cambios copia el archivo).
 - Imágenes: `ops.edit_image`/`replace_image` devuelven (rect, xref) nuevos; actualizar `sel_obj`.
+- Seguridad: enlaces del PDF solo con `docview.safe_uri` (http/https/mailto); texto del PDF en
+  etiquetas Qt siempre escapado o `Qt.PlainText`; recuperación con permisos 0700/0600.
+- Visor: páginas con lado > `viewer.MAX_PAGE_PX` limitan el zoom (enteros de Qt).
+- Exportación Word: `to_docx` reproduce la maqueta (constantes `BASELINE_RATIO`, `COMMON_MARGINS`);
+  `to_docx_flow` y `to_xlsx_lines` se conservan como modos simples.
 - Licencia del proyecto: AGPL-3.0-or-later (obligada por PyMuPDF). Ver THIRD_PARTY.md antes de
   añadir dependencias.

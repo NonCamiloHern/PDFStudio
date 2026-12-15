@@ -1,13 +1,26 @@
-# PDF Studio 0.8
+# PDF Studio 0.9
 
 Editor PDF nativo para Fedora / KDE Plasma 6 / Wayland, escrito en Python con PySide6 y PyMuPDF.
 Sin Wine ni Electron. Objetivo: la funcionalidad de PDFgear con una interfaz sobria (claro/oscuro).
 
 ## Instalar y ejecutar
+Paquetes (ver `packaging/`):
+```bash
+packaging/rpm/build.sh                 # build/rpm/RPMS/noarch/pdfstudio-0.9.0-1.fc45.noarch.rpm
+sudo dnf install ./build/rpm/RPMS/noarch/pdfstudio-*.noarch.rpm
+packaging/flatpak/build-bundle.sh      # build/flatpak/pdfstudio-0.9.0.flatpak (runtime KDE 6.10)
+flatpak install --user build/flatpak/pdfstudio-0.9.0.flatpak
+```
+El RPM instala lanzador, asociación con PDF, icono, metainfo y el submenú «PDF Studio» de Dolphin
+(convertir a Word/Excel/Markdown/texto, comprimir, OCR, numerar). Las preferencias
+(`~/.config/PDFStudio/`) se conservan al actualizar y desinstalar.
+Desde el código:
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python main.py [archivo.pdf ...]
 ```
+Línea de órdenes: `pdfstudio --version`, `pdfstudio --list-ops`,
+`pdfstudio --batch export:DOCX *.pdf [--out carpeta] [--headless]`, `pdfstudio --new-session`.
 Opcional: `sudo dnf install tesseract tesseract-langpack-spa libreoffice speech-dispatcher`
 (OCR, Office→PDF y lectura en voz alta).
 
@@ -20,7 +33,8 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 Ctrl+O abrir · Ctrl+S guardar · Ctrl+Mayús+S guardar como · Ctrl+P imprimir · Ctrl+W cerrar ·
 Ctrl+Z / Ctrl+Y deshacer/rehacer · Ctrl+F buscar (F3 siguiente) · Ctrl+R reemplazar ·
 Ctrl+E editar texto · Ctrl+H mano · Supr borrar selección · Ctrl+rueda zoom · Ctrl+0 ajustar ·
-F4 panel · Ctrl+Mayús+I inspector de propiedades · F5 presentación · F11 pantalla completa · Ctrl+Mayús+D tema · Esc salir de herramienta.
+F4 panel · Ctrl+Mayús+I inspector de propiedades · F5 presentación · F11 pantalla completa · Ctrl+Mayús+D tema · Ctrl+, preferencias · Esc salir de herramienta.
+Todos se pueden cambiar en Preferencias → Atajos.
 
 Edición integrada: herramienta «Editar» y doble clic sobre un párrafo. Enter inserta línea,
 Ctrl+Intro o clic fuera confirma, Esc cancela; Ctrl+B / Ctrl+I aplican negrita/cursiva a la
@@ -28,6 +42,20 @@ selección (estilos mixtos). Funciona también con texto girado y en páginas ro
 
 Selección de texto: arrastrar entre páginas selecciona el texto intermedio; copiar, resaltar,
 subrayar, tachar o redactar la selección es una sola operación deshacible.
+
+## Novedades 0.9
+- **Paquetes** RPM (Fedora 45) y Flatpak (KDE 6.10) verificados instalándolos de verdad.
+- **Escritorio**: ID `io.github.noncamilohern.PDFStudio` (app_id de Wayland), icono SVG, PDF/EPUB/XPS,
+  menú de Dolphin, archivos recientes de KDE/freedesktop.
+- **Preferencias** (menú → Preferencias, Ctrl+,): tema claro/oscuro/según el sistema, restaurar sesión
+  (pestañas, página y zoom; geometría recolocada si falta un monitor), copia de recuperación, idiomas OCR,
+  servidor de sellado de tiempo, validación en línea y **atajos personalizables** con detección de conflictos.
+- **Firmas**: sello de tiempo RFC 3161 (PAdES B-T), certificado propio comprobado antes de firmar
+  (vigencia y uso), validación de vigencia/emisor y revocación OCSP/CRL opcional.
+- **Word/Excel** fieles a la maqueta (márgenes, posiciones, alineación, interlineado, listas, tablas;
+  números con formato de moneda/porcentaje), medidos con LibreOffice.
+- **Seguridad**: enlaces solo http/https/mailto, contraseñas fuera de la línea de órdenes, copias de
+  recuperación privadas, PDF malformados o maliciosos sin bloqueos; arranque en 0,3 s y CPU en reposo nula.
 
 ## Novedades 0.8
 - **Firma digital PAdES** (Proteger → Firma digital): certificado PKCS#12 (.p12/.pfx) o uno

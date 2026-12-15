@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.8.0 · 78 pruebas automáticas (núcleo, conversiones, Markdown, GUI; 17 nuevas en `test_v08.py`).
+Última actualización: 2026-12-15 · versión 0.9.0 · 100 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 22 nuevas en `test_v09.py`).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -35,6 +35,51 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Avanzadas**: OCR español/inglés con capa invisible buscable (tesseract), compresión en 3 niveles, cifrado AES-256 y apertura con contraseña, redacción segura (texto, imágenes por píxeles y vectores), procesamiento por lotes.
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
+
+## Nuevo en 0.9 (verificado: `pdfstudio/tests/test_v09.py`, instalación real de paquetes y capturas en Wayland)
+- **RPM** (`packaging/rpm/`: spec, `build.sh`, `verify.sh`): noarch para Fedora 45; dependencias de Fedora
+  (todas resolubles en los repositorios, comprobado con `dnf repoquery`) y pyHanko/python-docx/python-pptx
+  incluidos en `/usr/share/pdfstudio/vendor` (`Provides: bundled(...)`, licencias instaladas). Verificación
+  real sin privilegios: `rpm` instala, actualiza (release 1→2) y desinstala en una raíz privada (espacio de
+  nombres de usuario); el lanzador instalado se ejecuta con Python 3.15 y PySide6 del sistema superponiendo la
+  raíz a `/usr` (overlayfs): `--version`, lotes, Word, firma, interfaz con preferencias; preferencias y sesión
+  conservadas tras actualizar y desinstalar; sin restos en `/usr`.
+- **Flatpak** (`packaging/flatpak/`): manifiesto de flatpak-builder (KDE 6.10 + base PySide, ruedas fijadas
+  con sha256 generadas por `gen_python_deps.py`, datos OCR spa/eng, permisos mínimos: Wayland/X11, documentos,
+  descargas, recientes, red para TSA/OCSP). `build-bundle.sh` construye sin SDK ni flatpak-builder un bundle
+  instalable (127 MB) y lo prueba dentro del sandbox real (`flatpak build`): Python 3.13, OCR con el motor
+  integrado de MuPDF, firma, Word/Excel, interfaz en Wayland a escala 1 y 2 con dos monitores.
+- **Escritorio**: ID `io.github.noncamilohern.PDFStudio` (app_id de Wayland y nombre del .desktop), icono SVG,
+  .desktop validado (PDF, EPUB, XPS; acción «sin restaurar sesión»), metainfo AppStream validada, submenú de
+  Dolphin (`kio/servicemenus`) que llama a `pdfstudio --batch OP` con diálogo de progreso, recientes en
+  `recently-used.xbel` (sin perder entradas de otras aplicaciones, escritura atómica 0600) y `RecentDocuments`.
+- **CLI**: `--version`, `--list-ops`, `--batch OP [--out] [--headless]`, `--new-session`.
+- **Preferencias** (Ctrl+,): tema según el sistema (cambia en vivo con Plasma), sesión, autoguardado, recientes,
+  OCR, TSA, validación en línea; **atajos personalizables** (28 acciones, conflictos detectados, restablecer).
+  **Sesión**: pestañas, página, zoom y pestaña activa; geometría restaurada y recolocada si el monitor ya no existe.
+- **HiDPI/Wayland**: miniaturas a resolución física, iconos con versión 2×, presentación en el monitor de la
+  ventana; probado con `QT_SCALE_FACTOR=2` y en Wayland real.
+- **Rendimiento**: arranque 0,71→0,29 s (síntesis de voz creada al usarla); CPU en reposo 0 ms/5 s con documento.
+- **Sello de tiempo RFC 3161** (PAdES B-T) en el proceso auxiliar, probado con una TSA HTTP local real;
+  validación del sello y de su TSA, vigencia/emisor del certificado, revocación OCSP/CRL opcional («soft-fail»);
+  certificado propio caducado o sin uso de firma rechazado antes de firmar.
+- **Word**: maqueta conservada (márgenes reales ajustados a valores estándar, espacio anterior exacto, sangrías,
+  centrado/derecha/justificado, interlineado exacto, fuentes, superíndices, colores, listas con viñeta y
+  tabulación, tablas con anchos, cabecera en negrita y celdas combinadas; modo «flujo» conservado). Circuito
+  Word→PDF→Word→PDF con LibreOffice: desviación mediana 96→0 pt (horizontal) y 54→0,7 pt (vertical), fuentes
+  idénticas, diferencia de píxeles 0,057→0,011. **Excel**: columnas comunes a toda la página, números reales
+  (miles/decimales ES/EN, moneda, porcentaje) con formato, cabecera en negrita, anchos según el PDF.
+- **Seguridad**: enlaces del PDF solo http/https/mailto (texto plano en el aviso); trabajos del proceso auxiliar
+  por stdin (las contraseñas no se ven con `ps`); copias de recuperación 0700/0600; informe de firmas sin HTML
+  del PDF; corpus de PDF maliciosos (JavaScript, Launch, bomba de imagen de 10 GB, árbol circular, truncados,
+  página gigante) sin caídas con límite de 3 GB; JavaScript de MuPDF desactivado (comprobado).
+- **Licencias**: cierre de dependencias auditado (todas compatibles con AGPL-3.0); `THIRD_PARTY.md` actualizado.
+
+## Correcciones de 0.9
+- Página con dimensiones enormes desbordaba enteros de Qt en el visor (OverflowError): zoom acotado.
+- Contraseñas de lotes (cifrar) visibles en `/proc/<pid>/cmdline`.
+- Informe de firmas interpretaba HTML del nombre del firmante/motivo.
+- Word: márgenes calculados con el borde de las tablas; viñetas como párrafos separados.
 
 ## Nuevo en 0.8 (verificado: `pdfstudio/tests/test_v08.py` + capturas reales en Wayland)
 - **Firma digital PAdES** (`core/sign.py`, pyHanko 0.38): PKCS#12 con contraseña, certificado autofirmado
@@ -85,8 +130,10 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 
 ## Experimental (implementado, sin prueba automática completa)
 - Mayús para mantener la proporción al redimensionar firmas.
-- Firma digital con certificados de una CA real y sellos de tiempo (TSA): no probado (sin certificado
-  ni red); la cadena de confianza usa las CA del sistema sin descargar CRL/OCSP (`allow_fetching=False`).
+- Firma con certificados de una CA real y TSA públicas: probado con CA y TSA locales; OCSP/CRL en línea solo
+  se ejercita sin URL de revocación (no hay certificado de CA real en las pruebas).
+- Instalación del RPM con `dnf` en el sistema y del Flatpak en una instalación de Flatpak: verificado con `rpm`
+  en raíz privada y `flatpak build`; la instalación global requiere autorización del usuario.
 
 ## Limitaciones conocidas
 - Edición integrada: si el texto crece más allá del 80 % de escala, desborda (se avisa); la justificación final puede diferir ~0,7 pt.
@@ -104,12 +151,18 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - Inspector: el rectángulo de anotaciones con borde incluye el grosor (±1 pt al aplicar).
 - Zoom extremo: la imagen de página se limita a 24 MP (se escala).
 
-## Pendiente (0.9)
-1. Empaquetado RPM (spec con `python3-pyside6`, `python3-pymupdf`, `python3-pyhanko`) y Flatpak; icono SVG.
-2. Firmas: guardado incremental de documentos firmados, sello de tiempo (TSA), LTV.
+- Flatpak: el bundle local lleva PySide6 en `/app` (554 MB); el manifiesto usa la base PySide (más pequeño)
+  pero requiere flatpak-builder y org.kde.Sdk, no instalados aquí. Sin LibreOffice ni tesseract externos en
+  el sandbox: Office→PDF no está disponible en Flatpak (el OCR sí, con el motor de MuPDF).
+- Word: documentos a varias columnas se exportan en orden de lectura (una columna); Excel: columnas que
+  nunca coinciden en una fila y están a < 40 pt se unen.
+
+## Pendiente (1.0)
+1. Publicación en Flathub/COPR (no se publica nada externamente sin autorización).
+2. Firmas: guardado incremental de documentos firmados, LTV (incrustar OCSP/CRL).
 3. Render por mosaicos para zoom > 400 %; impresión vectorial.
 4. Cálculo/validación JavaScript de formularios.
 5. Panel de comentarios con respuestas/estado; importar/exportar FDF/XFDF.
 6. Lectura en voz alta con resaltado de la palabra (speechd no informa de límites de palabra).
 7. Comparar: vista interactiva sincronizada (ahora es un informe PDF).
-8. Word/Excel: medir fidelidad visual renderizada como se hizo con PowerPoint.
+8. Word: secciones a varias columnas; Excel: celdas combinadas verticalmente.

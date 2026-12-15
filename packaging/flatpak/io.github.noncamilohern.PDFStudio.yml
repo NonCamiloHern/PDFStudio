@@ -1,0 +1,67 @@
+# Manifiesto de flatpak-builder para PDF Studio.
+#   flatpak-builder --user --install --force-clean build/flatpak/fb packaging/flatpak/io.github.noncamilohern.PDFStudio.yml
+# PySide6 viene de la base io.qt.PySide.BaseApp; las ruedas de Python (versiones fijadas y
+# probadas) se regeneran con packaging/flatpak/gen_python_deps.py. El OCR usa el motor Tesseract
+# integrado en MuPDF: solo se instalan los datos de idioma (español e inglés).
+id: io.github.noncamilohern.PDFStudio
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+base: io.qt.PySide.BaseApp
+base-version: '6.10'
+command: pdfstudio
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Sello de tiempo (TSA) y revocación OCSP/CRL: solo cuando el usuario los activa.
+  - --share=network
+  # Abrir/guardar fuera de estas carpetas se hace con el portal de archivos (sin acceso global).
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  # Archivos recientes del escritorio (Dolphin, KDE).
+  - --filesystem=xdg-data/recently-used.xbel
+  - --filesystem=xdg-data/RecentDocuments:create
+  # Lectura en voz alta con speech-dispatcher del sistema.
+  - --filesystem=xdg-run/speech-dispatcher:ro
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+cleanup:
+  - /lib/python3*/site-packages/*/tests
+  - '*.pyc'
+modules:
+  - python3-deps.json
+
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata spa.traineddata eng.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata
+        sha256: 6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+
+  - name: pdfstudio
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/pdfstudio
+      - cp -a pdfstudio /app/share/pdfstudio/
+      - rm -rf /app/share/pdfstudio/pdfstudio/tests
+      - install -Dm755 packaging/flatpak/pdfstudio.sh /app/bin/pdfstudio
+      - install -Dm644 packaging/io.github.noncamilohern.PDFStudio.desktop -t /app/share/applications
+      - install -Dm644 packaging/io.github.noncamilohern.PDFStudio.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 pdfstudio/data/io.github.noncamilohern.PDFStudio.svg -t /app/share/icons/hicolor/scalable/apps
+      - python3 -m compileall -q /app/share/pdfstudio
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .venv
+          - build
+          - references
+          - .git

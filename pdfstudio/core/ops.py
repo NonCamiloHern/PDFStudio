@@ -874,11 +874,17 @@ OCR_LANG_NAMES = {"spa": "Español", "eng": "Inglés", "fra": "Francés", "deu":
 
 
 def ocr_languages():
-    """Idiomas instalados de tesseract (sin «osd»), o [] si no está instalado."""
+    """Idiomas instalados de tesseract (sin «osd»), o [] si no está instalado. Sin el programa
+    (p. ej. en Flatpak) se usan los datos de TESSDATA_PREFIX: MuPDF lleva el motor integrado."""
+    import os
     import shutil
     import subprocess
     exe = shutil.which("tesseract")
     if not exe:
+        td = os.environ.get("TESSDATA_PREFIX")
+        if td and os.path.isdir(td):
+            return sorted(f[:-12] for f in os.listdir(td)
+                          if f.endswith(".traineddata") and f[:-12] not in ("osd", "equ"))
         return []
     try:
         out = subprocess.run([exe, "--list-langs"], capture_output=True, text=True, timeout=10).stdout

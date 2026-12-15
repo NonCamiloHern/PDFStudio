@@ -692,3 +692,51 @@ def test_docx_layout_robust_on_varied_pdfs(tmp_path):
     assert abs(w.sections[0].page_width.pt - 842) < 1
     convert.to_docx(d, str(tmp_path / "f.docx"), mode="flow")         # modo flujo conservado
     assert "Columna 1" in "\n".join(p.text for p in Document(tmp_path / "f.docx").paragraphs)
+
+
+# ------------------------------------------------------------ paquetes
+@pytest.mark.skipif(not (__import__("shutil").which("rpmbuild") and __import__("shutil").which("unshare")),
+                    reason="requiere rpmbuild y unshare")
+def test_rpm_build_install_update_uninstall():
+    """Construye dos versiones del RPM y las instala, actualiza y desinstala de verdad con rpm en una
+    raíz privada; ejecuta el lanzador instalado con Python/PySide6 del sistema (packaging/rpm/verify.sh)."""
+    b = subprocess.run([str(ROOT / "packaging/rpm/build.sh"), "1"], capture_output=True, text=True, timeout=300)
+    assert b.returncode == 0, b.stdout + b.stderr
+    b2 = subprocess.run([str(ROOT / "packaging/rpm/build.sh"), "2"], capture_output=True, text=True, timeout=300)
+    assert b2.returncode == 0, b2.stdout + b2.stderr
+    rpm1 = next(l for l in b.stdout.split() if l.endswith(".noarch.rpm"))
+    rpm2 = next(l for l in b2.stdout.split() if l.endswith(".noarch.rpm"))
+    r = subprocess.run([str(ROOT / "packaging/rpm/verify.sh"), rpm1, rpm2], capture_output=True, text=True, timeout=300)
+    assert "VERIFICACION_RPM_COMPLETA" in r.stdout, (r.stdout + r.stderr)[-3000:]
+    for line in ("preferencias y sesión conservadas tras actualizar", "desinstalado sin restos",
+                 "interfaz con PySide6 del sistema", "firma y validación"):
+        assert line in r.stdout
+
+
+def test_flatpak_manifest_and_sandbox():
+    """Manifiesto coherente (ruedas fijadas a las versiones probadas, sha256, permisos mínimos) y,
+    si existe un directorio construido por packaging/flatpak/build-bundle.sh, la aplicación se
+    ejecuta dentro del sandbox real del runtime KDE 6.10."""
+    import importlib.metadata as md
+    import shutil
+    fp = ROOT / "packaging/flatpak"
+    man = (fp / "io.github.noncamilohern.PDFStudio.yml").read_text()
+    for key in ("id: io.github.noncamilohern.PDFStudio", "runtime: org.kde.Platform", "runtime-version: '6.10'",
+                "base: io.qt.PySide.BaseApp", "command: pdfstudio", "--socket=wayland", "--socket=fallback-x11",
+                "TESSDATA_PREFIX=/app/share/tessdata", "python3-deps.json"):
+        assert key in man, key
+    for bad in ("--filesystem=home", "--filesystem=host", "--talk-name=org.freedesktop.Flatpak", "--device=all"):
+        assert bad not in man, bad                     # sin acceso global ni escape del sandbox
+    deps = json.loads((fp / "python3-deps.json").read_text())
+    assert deps["sources"] and all(len(s["sha256"]) == 64 and s["url"].startswith("https://files.pythonhosted.org/")
+                                   for s in deps["sources"])
+    files = {s["url"].rsplit("/", 1)[1] for s in deps["sources"]}
+    for dist in ("pymupdf", "pyhanko", "python_docx", "openpyxl", "python_pptx"):
+        v = md.version(dist.replace("_", "-"))
+        assert any(f.lower().startswith(f"{dist}-{v}-") for f in files), (dist, v)
+    last = ROOT / "build/flatpak/last-app"
+    if shutil.which("flatpak") and last.exists() and Path(last.read_text().strip()).exists():
+        r = subprocess.run(["flatpak", "build", last.read_text().strip(), "pdfstudio", "--version"],
+                           capture_output=True, text=True, timeout=120)
+        from pdfstudio import __version__
+        assert r.stdout.strip() == f"PDF Studio {__version__}", r.stderr[-500:]
