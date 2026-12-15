@@ -401,6 +401,24 @@ def _rewrite_image_do(page, xref, old_rect, new_rect=None):
         mm = n_pdf * ~t_pdf
         rep = (f"q {mm.a:.6f} {mm.b:.6f} {mm.c:.6f} {mm.d:.6f} {mm.e:.4f} {mm.f:.4f} cm /{name} Do Q").encode()
     doc.update_stream(conts[0], data[:m.start()] + rep + data[m.end():])
+    if new_rect is None and len(matches) == 1 and _own_resources(page):
+        # sin más usos en la página: quitar el recurso para que «guardar» no conserve los datos
+        try:
+            doc.xref_set_key(page.xref, f"Resources/XObject/{name}", "null")
+        except Exception:
+            pass
+    return True
+
+
+def _own_resources(page):
+    """True si el diccionario de recursos (y su /XObject) solo lo usa esta página."""
+    doc = page.parent
+    res = doc.xref_get_key(page.xref, "Resources")
+    if res[0] == "null" or doc.xref_get_key(page.xref, "Resources/XObject")[0] == "xref":
+        return False
+    if res[0] == "xref":
+        return not any(doc.xref_get_key(doc.page_xref(i), "Resources") == res
+                       for i in range(len(doc)) if i != page.number)
     return True
 
 
@@ -422,6 +440,90 @@ def move_image(page, old_rect, xref, new_rect):
 def delete_image(page, old_rect, xref):
     if not _rewrite_image_do(page, xref, old_rect, None):
         _redact_image_area(page, old_rect)
+
+
+def image_info(page, rect, xref):
+    """Datos de una imagen del contenido: píxeles, espacio de color, formato, ppp efectivos."""
+    doc = page.parent
+    rect = Rect(rect)
+    info = doc.extract_image(xref) or {}
+    w, h = info.get("width", 0), info.get("height", 0)
+    return {"xref": xref, "width": w, "height": h, "ext": info.get("ext", "?"),
+            "colorspace": info.get("cs-name") or {1: "Gris", 3: "RGB", 4: "CMYK"}.get(info.get("colorspace"), "?"),
+            "bpc": info.get("bpc", 8), "bytes": len(info.get("image", b"")), "mask": bool(info.get("smask")),
+            "dpi": (round(w / max(rect.width / 72, 1e-6)), round(h / max(rect.height / 72, 1e-6))),
+            "rect": rect, "uses": sum(1 for p in doc for i in p.get_images(full=True) if i[0] == xref)}
+
+
+def replace_image(page, old_rect, xref, stream=None, filename=None, keep_proportion=True, target=None):
+    """Sustituye una imagen del contenido por otra (archivo o bytes) en su misma posición
+    (o en `target`). Con keep_proportion la nueva se centra dentro del rectángulo.
+    Devuelve (rect, xref) de la nueva imagen."""
+    old_rect = Rect(old_rect)
+    if filename is not None:
+        with open(filename, "rb") as f:
+            stream = f.read()
+    box = Rect(target) if target is not None else old_rect
+    delete_image(page, old_rect, xref)
+    new_xref = page.insert_image(box, stream=stream, keep_proportion=keep_proportion)
+    r = next((Rect(i["bbox"]) for i in page.get_image_info(xrefs=True) if i.get("xref") == new_xref), box)
+    return r, new_xref
+
+
+IMAGE_EDITS = {"rotate-left": "Girar a la izquierda", "rotate-right": "Girar a la derecha",
+               "flip-h": "Voltear horizontal", "flip-v": "Voltear vertical", "gray": "Escala de grises",
+               "brightness": "Brillo", "contrast": "Contraste", "invert": "Invertir colores"}
+
+
+def edit_image(page, old_rect, xref, op, amount=1.0):
+    """Edita una imagen del contenido (girar, voltear, grises, brillo, contraste, invertir) y la
+    sustituye en su posición; al girar 90° se intercambian ancho y alto alrededor del centro.
+    Devuelve (rect, xref) de la imagen resultante."""
+    from PIL import Image, ImageEnhance, ImageOps
+    doc = page.parent
+    data = _image_bytes(doc, xref)
+    src_ext = (doc.extract_image(xref) or {}).get("ext")
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    alpha = im.mode in ("RGBA", "LA") or "transparency" in im.info
+    if op == "rotate-left":
+        im = im.transpose(Image.Transpose.ROTATE_90)
+    elif op == "rotate-right":
+        im = im.transpose(Image.Transpose.ROTATE_270)
+    elif op == "flip-h":
+        im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    elif op == "flip-v":
+        im = im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    elif op == "gray":
+        im = im.convert("LA" if alpha else "L")
+        im.info.pop("icc_profile", None)   # el perfil RGB no vale para gris
+    elif op in ("brightness", "contrast"):
+        base = im.convert("RGBA" if alpha else "RGB")
+        rgb = base.convert("RGB")
+        rgb = (ImageEnhance.Brightness if op == "brightness" else ImageEnhance.Contrast)(rgb).enhance(float(amount))
+        if alpha:
+            rgb.putalpha(base.getchannel("A"))
+        im = rgb
+    elif op == "invert":
+        base = im.convert("RGBA" if alpha else "RGB")
+        inv = ImageOps.invert(base.convert("RGB"))
+        if alpha:
+            inv.putalpha(base.getchannel("A"))
+        im = inv
+    else:
+        raise ValueError(op)
+    out = io.BytesIO()
+    if src_ext in ("jpeg", "jpg") and not alpha and im.mode in ("RGB", "L"):
+        im.save(out, "JPEG", quality=92)
+    else:
+        im.save(out, "PNG", optimize=True)
+    old_rect = Rect(old_rect)
+    target = old_rect
+    if op in ("rotate-left", "rotate-right"):
+        c = (old_rect.tl + old_rect.br) * .5
+        w, h = old_rect.height, old_rect.width
+        target = Rect(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2)
+    return replace_image(page, old_rect, xref, stream=out.getvalue(), keep_proportion=False, target=target)
 
 
 # ----------------------------------------------------------------- enlaces
@@ -690,6 +792,43 @@ def set_field_value(page, xref, value):
                 w.field_value = value
             w.update()
             return True
+    return False
+
+
+def field_props(page, xref):
+    for w in page.widgets() or []:
+        if w.xref == xref:
+            return {"xref": xref, "name": w.field_name or "", "type": w.field_type_string, "type_id": w.field_type,
+                    "value": w.field_value, "tooltip": w.field_label or "", "rect": Rect(w.rect),
+                    "required": bool(w.field_flags & pymupdf.PDF_FIELD_IS_REQUIRED),
+                    "readonly": bool(w.field_flags & pymupdf.PDF_FIELD_IS_READ_ONLY),
+                    "choices": list(w.choice_values or [])}
+    return None
+
+
+def set_field_props(page, xref, name=None, tooltip=None, required=None, readonly=None, choices=None, rect=None):
+    """Propiedades de un campo: nombre, información sobre herramientas, obligatorio, solo lectura,
+    opciones (desplegable/lista) y rectángulo."""
+    for w in page.widgets() or []:
+        if w.xref != xref:
+            continue
+        if name is not None and name.strip():
+            w.field_name = name.strip()
+        if tooltip is not None:
+            w.field_label = tooltip
+        flags = w.field_flags or 0
+        for on, bit in ((required, pymupdf.PDF_FIELD_IS_REQUIRED), (readonly, pymupdf.PDF_FIELD_IS_READ_ONLY)):
+            if on is not None:
+                flags = (flags | bit) if on else (flags & ~bit)
+        w.field_flags = flags
+        if choices is not None and w.field_type in (pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.PDF_WIDGET_TYPE_LISTBOX):
+            w.choice_values = list(choices)
+            if w.field_value not in choices:
+                w.field_value = choices[0] if choices else ""
+        if rect is not None:
+            w.rect = Rect(rect)
+        w.update()
+        return True
     return False
 
 

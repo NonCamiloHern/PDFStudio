@@ -35,7 +35,8 @@ def ribbon_spec():
                     ("text", "Texto", "text", T), ("edit", "Editar", "edit-text", T), "|",
                     ("signature", "Firmar", "signature", T), ("image", "Imagen", "image", T), "|",
                     ("organize", "Páginas", "pages", A), ("rotate-right", "Girar", "rotate-right", A), "|",
-                    ("find", "Buscar", "search", A), ("print", "Imprimir", "print", A)]),
+                    ("find", "Buscar", "search", A), ("print", "Imprimir", "print", A), "|",
+                    ("inspector", "Propiedades", "inspector", A)]),
         ("Comentar", [("highlight", "Resaltar", "highlight", T), ("underline", "Subrayar", "underline", T),
                       ("strike", "Tachar", "strike", T), ("squiggly", "Ondulado", "squiggly", T),
                       ("area", "Área", "area", T), "|",
@@ -48,7 +49,7 @@ def ribbon_spec():
                     ("watermark", "Marca de agua", "watermark", A), ("header", "Encabezado", "header", A),
                     ("footer", "Pie", "footer", A), ("number", "Numerar", "number", A), "|",
                     ("replace", "Reemplazar", "edit-text", A), ("crop", "Recortar", "crop", T),
-                    ("bookmark-add", "Marcador", "bookmark", A)]),
+                    ("bookmark-add", "Marcador", "bookmark", A), "|", ("inspector", "Propiedades", "inspector", A)]),
         ("Formularios", [("select", "Rellenar", "select", T), ("form-edit", "Editar campos", "form", T), "|",
                          ("field-text", "Texto", "field-text", T), ("field-check", "Casilla", "checkbox", T),
                          ("field-radio", "Opción", "radio", T), ("field-combo", "Desplegable", "combo", T),
@@ -549,6 +550,7 @@ class MainWindow(QMainWindow):
         add(QKeySequence("Ctrl+H"), lambda: self.set_tool("hand"))
         add(QKeySequence("Ctrl+E"), lambda: self.set_tool("edit"))
         add(QKeySequence("Ctrl+R"), lambda: self.do("replace"))
+        add(QKeySequence("Ctrl+Shift+I"), lambda: self.do("inspector"))
 
     # ================================================================= tema
     def apply_theme(self):
@@ -1050,6 +1052,9 @@ class MainWindow(QMainWindow):
             self.encrypt(dw)
         elif a == "decrypt":
             self.decrypt(dw)
+        elif a == "inspector":
+            on = dw.toggle_inspector()
+            self.flash("Inspector de propiedades visible (Ctrl+Mayús+I)" if on else "Inspector oculto")
         elif a == "digital-sign":
             dw.digital_sign()
         elif a == "verify-sign":

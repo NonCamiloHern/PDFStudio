@@ -98,6 +98,11 @@ class DocumentWidget(QWidget):
         self.center.addWidget(self.view)
         self.organizer = None
         self.split.addWidget(self.center)
+        from .inspector import InspectorPanel
+        self.inspector = InspectorPanel(self)
+        self.split.addWidget(self.inspector)
+        self.inspector.setVisible(bool(self.settings.value("inspector/visible", False, bool))
+                                  if self.settings is not None else False)
         self.split.setStretchFactor(1, 1)
         self.side_stack.setMinimumWidth(170)
         self.split.setSizes([190, 1000])
@@ -114,6 +119,8 @@ class DocumentWidget(QWidget):
         v.contextRequested.connect(self.context_menu)
         v.toolFinished.connect(self.toolReset.emit)
         v.selectionChanged.connect(self.selectionChanged.emit)
+        v.selectionChanged.connect(self.inspector.schedule)
+        v.pageChanged.connect(lambda *_: self.inspector.schedule() if self.view.sel_obj is None else None)
         v.zoomChanged.connect(lambda *_: self.stateChanged.emit())
 
     def _side_clicked(self, i):
@@ -146,11 +153,81 @@ class DocumentWidget(QWidget):
         if self.side_stack.isVisible() and hasattr(w, "refresh"):
             w.refresh()
 
+    def toggle_inspector(self, on=None):
+        on = not self.inspector.isVisible() if on is None else on
+        self.inspector.setVisible(on)
+        if self.settings is not None:
+            self.settings.setValue("inspector/visible", on)
+        return on
+
+    # ------------------------------------------------- imágenes seleccionadas
+    def _sel_image(self):
+        sel = self.view.sel_obj
+        return sel if sel and sel["kind"] == "image" else None
+
+    def _image_result(self, res):
+        if res and self.view.sel_obj:
+            r, x = res
+            self.view.sel_obj.update(rect=Rect(r), xref=x)
+            self.view.viewport().update()
+            self.inspector.schedule()
+
+    def edit_selected_image(self, op, amount=1.0):
+        sel = self._sel_image()
+        if not sel:
+            return None
+        pno, xref, r = sel["pno"], sel["xref"], Rect(sel["rect"])
+        res = self.run_edit(ops.IMAGE_EDITS.get(op, "Editar imagen"),
+                            lambda d: ops.edit_image(d[pno], r, xref, op, amount), [pno])
+        self._image_result(res)
+        return res
+
+    def replace_selected_image(self, filename=None, keep_proportion=True):
+        sel = self._sel_image()
+        if not sel:
+            return None
+        if filename is None:
+            filename, _ = QFileDialog.getOpenFileName(self, "Sustituir imagen", str(Path.home()),
+                                                      "Imágenes (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")
+            if not filename:
+                return None
+        img = QImage(filename)
+        if img.isNull():
+            self.error("No se pudo leer la imagen")
+            return None
+        data = Path(filename).read_bytes()
+        if Path(filename).suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+            ba = QByteArray()
+            buf = QBuffer(ba)
+            buf.open(QIODevice.WriteOnly)
+            img.save(buf, "PNG")
+            data = bytes(ba)
+        pno, xref, r = sel["pno"], sel["xref"], Rect(sel["rect"])
+        res = self.run_edit("Sustituir imagen", lambda d: ops.replace_image(d[pno], r, xref, stream=data,
+                                                                         keep_proportion=keep_proportion), [pno])
+        self._image_result(res)
+        return res
+
+    def extract_selected_image(self, out=None):
+        sel = self._sel_image()
+        if not sel:
+            return None
+        data = ops._image_bytes(self.document.doc, sel["xref"])
+        ext = "jpg" if data[:2] == b"\xff\xd8" else "png"
+        out = out or self.ask_save_path("Guardar imagen", f"imagen-p{sel['pno'] + 1}.{ext}",
+                                        f"Imagen (*.{ext})")
+        if out:
+            Path(out).write_bytes(data)
+            self.message.emit(f"Imagen guardada: {out}")
+        return out
+
     def _page_changed(self, p):
         self.thumbs.set_current(p)
         self.stateChanged.emit()
 
     def _doc_changed(self, kind, pages):
+        self.inspector.schedule()
         self._panel_timer.start()
         self.stateChanged.emit()
 
@@ -1042,6 +1119,11 @@ class DocumentWidget(QWidget):
         obj = info.get("obj")
         if obj:
             pno, xref = obj["pno"], obj["xref"]
+            m.addAction(icons.icon("properties"), "Inspector de propiedades", lambda: self.toggle_inspector(True))
+            if obj["kind"] == "image":
+                m.addAction(icons.icon("image"), "Sustituir imagen…", self.replace_selected_image)
+                m.addAction(icons.icon("rotate-right"), "Girar imagen", lambda: self.edit_selected_image("rotate-right"))
+                m.addAction(icons.icon("extract"), "Extraer imagen…", self.extract_selected_image)
             if obj["kind"] == "annot":
                 m.addAction(icons.icon("properties"), "Propiedades…", lambda: self.annot_properties(pno, xref))
                 m.addAction(icons.icon("eye-off"), "Ocultar", lambda: self.run_edit(

@@ -257,3 +257,115 @@ def test_ocr_gui_dialog_and_region(win, tmp_path, monkeypatch):
     assert "Conclusión" in shown[0] and "Informe" not in shown[0]
     assert "Conclusión" in QApplication.clipboard().text()
     assert "Conclusión" in dw.document.page(0).get_text()
+
+
+# ------------------------------------------------- inspector e imágenes
+def test_inspector_annot_widget_and_page(win, sample):
+    from pdfstudio.core import ops
+    dw = win.open_path(sample)
+    pump(200)
+    win.do("inspector")
+    assert dw.inspector.isVisible()
+    pump()
+    assert dw.inspector.kind is None          # sin selección: página
+    dw.run_edit("Figura", lambda d: ops.add_shape(d[0], "rect", pymupdf.Point(100, 500), pymupdf.Point(200, 560),
+                                                   (1, 0, 0)), [0])
+    dw.run_edit("Campo", lambda d: ops.add_field(d[0], "combo", pymupdf.Rect(300, 600, 450, 620),
+                                                  choices=["A", "B"]), [0])
+    page = dw.document.page(0)
+    a = next(x for x in page.annots() if x.type[1] == "Square")
+    dw.view.sel_obj = {"kind": "annot", "pno": 0, "xref": a.xref, "rect": pymupdf.Rect(a.rect),
+                       "type": a.type[0]}
+    dw.view.selectionChanged.emit()
+    pump()
+    ins = dw.inspector
+    assert ins.kind == "annot"
+    ins.w["author"].setText("Revisora")
+    ins.w["content"].setPlainText("Revisar cifra")
+    ins.w["opacity"].setValue(50)
+    ins.w["keep"].setChecked(False)
+    ins.w["x"].setValue(120)
+    ins.w["width"].setValue(150)
+    ins.apply_annot()
+    pump()
+    pg = dw.document.page(0)
+    a = next(x for x in pg.annots() if x.type[1] == "Square")
+    assert a.info["title"] == "Revisora" and a.info["content"] == "Revisar cifra"
+    assert abs(a.opacity - .5) < .01 and abs(a.rect.x0 - 120) < 2 and abs(a.rect.width - 150) < 3
+    dw.undo()
+    pg = dw.document.page(0)
+    a = next(x for x in pg.annots() if x.type[1] == "Square")
+    assert abs(a.rect.x0 - 100) < 1.5 and a.info["title"] != "Revisora"
+    # campo: nombre, obligatorio, opciones
+    pg = dw.document.page(0)
+    w = next(pg.widgets())
+    dw.view.sel_obj = {"kind": "widget", "pno": 0, "xref": w.xref, "rect": pymupdf.Rect(w.rect)}
+    dw.view.selectionChanged.emit()
+    pump()
+    assert ins.kind == "widget"
+    ins.w["name"].setText("pais")
+    ins.w["required"].setChecked(True)
+    ins.w["choices"].setPlainText("España\nMéxico\nChile")
+    ins.apply_widget()
+    p = ops.field_props(dw.document.page(0), w.xref)
+    assert p["name"] == "pais" and p["required"] and p["choices"] == ["España", "México", "Chile"]
+    # preferencia persistente
+    assert win.settings.value("inspector/visible", False, bool)
+    win.do("inspector")
+    assert not dw.inspector.isVisible()
+
+
+def test_image_edit_replace_extract(win, sample, tmp_path):
+    from PySide6.QtGui import QImage, QColor
+    from pdfstudio.core import ops
+    dw = win.open_path(sample)
+    pump(200)
+    dw.toggle_inspector(True)
+    dw.view.set_zoom(1.0)
+    dw.view.go_to(0, pymupdf.Rect(72, 400, 192, 460), center=True)
+    pump()
+    win.set_tool("edit")
+    QTest.mouseClick(dw.view.viewport(), Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 130, 430))
+    pump(100)
+    assert dw.view.sel_obj and dw.view.sel_obj["kind"] == "image"
+    assert wait_until(lambda: dw.inspector.kind == "image", 1000)
+    # posición y tamaño numéricos desde el inspector
+    ins = dw.inspector
+    ins.w["keep"].setChecked(False)
+    ins.w["x"].setValue(80)
+    ins.w["width"].setValue(60)
+    ins.apply_image_geometry()
+    (r, x), = ops.content_images(dw.document.page(0))
+    assert abs(r.x0 - 80) < 1 and abs(r.width - 60) < 1
+    # girar: intercambia ancho/alto alrededor del centro
+    dw.edit_selected_image("rotate-right")
+    (r2, x2), = ops.content_images(dw.document.page(0))
+    assert abs(r2.width - r.height) < 1 and abs(r2.height - r.width) < 1
+    assert dw.view.sel_obj["xref"] == x2
+    dw.edit_selected_image("gray")
+    (r3, x3), = ops.content_images(dw.document.page(0))
+    px = dw.document.page(0).get_pixmap().pixel(int(r3.x0 + r3.width / 2), int(r3.y0 + r3.height / 2))
+    assert abs(px[0] - px[2]) < 3
+    dw.edit_selected_image("brightness", 1.5)
+    # sustituir por otra imagen (proporción conservada dentro del recuadro)
+    img = QImage(200, 100, QImage.Format_RGB32)
+    img.fill(QColor(0, 200, 0))
+    f = tmp_path / "nueva.bmp"
+    img.save(str(f))
+    dw.replace_selected_image(str(f))
+    (r4, x4), = ops.content_images(dw.document.page(0))
+    assert abs(r4.width / r4.height - 2) < .05
+    c = dw.document.page(0).get_pixmap().pixel(int(r4.x0 + r4.width / 2), int(r4.y0 + r4.height / 2))
+    assert c[1] > 150 and c[0] < 60
+    out = dw.extract_selected_image(str(tmp_path / "x.png"))
+    assert QImage(out).width() == 200
+    # deshacer todo vuelve a la imagen original
+    for _ in range(5):
+        dw.undo()
+    (r5, x5), = ops.content_images(dw.document.page(0))
+    assert abs(r5.x0 - 72) < 1 and abs(r5.width - 120) < 1
+    # guardar: la imagen eliminada no queda en el archivo
+    dw.document.edit("Eliminar", lambda d: ops.delete_image(d[0], r5, x5), [0])
+    dw.document.save(str(tmp_path / "sin.pdf"))
+    with pymupdf.open(tmp_path / "sin.pdf") as d:
+        assert d[0].get_images() == []
