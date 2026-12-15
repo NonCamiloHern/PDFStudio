@@ -49,6 +49,8 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
   descargas, recientes, red para TSA/OCSP). `build-bundle.sh` construye sin SDK ni flatpak-builder un bundle
   instalable (127 MB) y lo prueba dentro del sandbox real (`flatpak build`): Python 3.13, OCR con el motor
   integrado de MuPDF, firma, Word/Excel, interfaz en Wayland a escala 1 y 2 con dos monitores.
+  Instalado de verdad en Flatpak de usuario (`packaging/flatpak/verify.sh`): ejecución, lote en el sandbox,
+  lanzador exportado, actualización y desinstalación conservando las preferencias en `~/.var/app`.
 - **Escritorio**: ID `io.github.noncamilohern.PDFStudio` (app_id de Wayland y nombre del .desktop), icono SVG,
   .desktop validado (PDF, EPUB, XPS; acción «sin restaurar sesión»), metainfo AppStream validada, submenú de
   Dolphin (`kio/servicemenus`) que llama a `pdfstudio --batch OP` con diálogo de progreso, recientes en
@@ -132,8 +134,8 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - Mayús para mantener la proporción al redimensionar firmas.
 - Firma con certificados de una CA real y TSA públicas: probado con CA y TSA locales; OCSP/CRL en línea solo
   se ejercita sin URL de revocación (no hay certificado de CA real en las pruebas).
-- Instalación del RPM con `dnf` en el sistema y del Flatpak en una instalación de Flatpak: verificado con `rpm`
-  en raíz privada y `flatpak build`; la instalación global requiere autorización del usuario.
+- Instalación del RPM con `dnf` en el sistema: verificado con `rpm` en raíz privada (la instalación global
+  requiere autorización del usuario).
 
 ## Limitaciones conocidas
 - Edición integrada: si el texto crece más allá del 80 % de escala, desborda (se avisa); la justificación final puede diferir ~0,7 pt.
