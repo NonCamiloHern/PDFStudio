@@ -158,15 +158,15 @@ def _summary_html(res, name_a, name_b):
               (f"<b style='color:#279e45'>{html.escape(c['new'][:160])}</b>" if c["new"] else "")
         rows.append(f"<tr><td>{c['page_a'] + 1}/{c['page_b'] + 1}</td><td>{lab}</td><td>{txt}</td></tr>")
     more = f"<p>… y {len(t) - 400} cambios más.</p>" if len(t) > 400 else ""
-    return (f"<h1 style='font-size:18pt'>Comparación de documentos</h1>"
+    return (f"<div style='font-size:13pt'><h1 style='font-size:26pt'>Comparación de documentos</h1>"
             f"<p><b>Original:</b> {html.escape(name_a)} ({res['pages'][0]} págs.)<br>"
             f"<b>Revisado:</b> {html.escape(name_b)} ({res['pages'][1]} págs.)</p>"
             f"<p>Similitud del texto: <b>{res['similarity'] * 100:.1f} %</b> · {rep} modificaciones, {ins} adiciones, "
             f"{dele} eliminaciones · {nvis} diferencias visuales (imágenes, gráficos o posición).</p>"
-            "<p style='font-size:8pt'>Rojo: eliminado del original · Verde: añadido en la revisión · "
+            "<p style='font-size:11pt'>Rojo: eliminado del original · Verde: añadido en la revisión · "
             "Naranja: cambio visual.</p>"
-            "<table style='font-size:8pt;border-collapse:collapse' border='1' cellpadding='3'>"
-            "<tr><th>Pág. orig./rev.</th><th>Cambio</th><th>Texto</th></tr>" + "".join(rows) + "</table>" + more)
+            "<table style='font-size:11pt;border-collapse:collapse' border='1' cellpadding='3'>"
+            "<tr><th>Pág. orig./rev.</th><th>Cambio</th><th>Texto</th></tr>" + "".join(rows) + "</table>" + more + "</div>")
 
 
 def report(a_path: str, b_path: str, out: str, progress=None, res=None):
@@ -177,13 +177,15 @@ def report(a_path: str, b_path: str, out: str, progress=None, res=None):
         rep = pymupdf.open()
         # resumen (varias páginas si hace falta)
         story = pymupdf.Story(html=_summary_html(res, Path(a_path).name, Path(b_path).name))
-        mediabox = pymupdf.paper_rect("a4")
+        r0 = (a[0].rect if len(a) else pymupdf.paper_rect("a4"))
+        r1 = (b[0].rect if len(b) else r0)
+        mediabox = Rect(0, 0, r0.width + r1.width + 60, max(r0.height, r1.height) + 40)   # = páginas lado a lado
         buf = io.BytesIO()
         w = pymupdf.DocumentWriter(buf)
         more = True
         while more:
             dev = w.begin_page(mediabox)
-            more, _ = story.place(mediabox + (40, 40, -40, -40))
+            more, _ = story.place(mediabox + (60, 50, -60, -50))
             story.draw(dev)
             w.end_page()
         w.close()

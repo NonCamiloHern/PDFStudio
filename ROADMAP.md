@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.7.0 · 61 pruebas automáticas (núcleo, conversiones, Markdown, GUI).
+Última actualización: 2026-12-15 · versión 0.8.0 · 78 pruebas automáticas (núcleo, conversiones, Markdown, GUI; 17 nuevas en `test_v08.py`).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -36,6 +36,47 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
 
+## Nuevo en 0.8 (verificado: `pdfstudio/tests/test_v08.py` + capturas reales en Wayland)
+- **Firma digital PAdES** (`core/sign.py`, pyHanko 0.38): PKCS#12 con contraseña, certificado autofirmado
+  (RSA 3072, permisos 600 en `~/.local/share/pdfstudio/certificates`), firma visible (dibujar área, también
+  página girada), invisible o en campo existente, certificación (DocMDP). Validación: íntegra/válida/cambios
+  posteriores/confianza (CA del sistema + certificados importados en el diálogo). Detecta alteración de bytes;
+  segunda firma conserva la primera; «Guardar como» sin cambios conserva las firmas (copia exacta).
+- **Markdown**: tablas sin bordes (canales verticales comunes; descarta texto a columnas, listas y prosa por
+  continuidad en minúscula) también en páginas apaisadas; encabezados numerados (`2.1`, `5 |`) y en mayúsculas;
+  jerarquía normalizada (sin saltos de nivel); perfiles **fiel** / **LLM** (sin énfasis, superíndices de cita,
+  imágenes ni comentarios). Evaluado con 35 PDF reales: mismo número de palabras, +12 tablas válidas.
+- **OCR**: idiomas instalados (`tesseract --list-langs`), página actual/selección/rango, resolución, y
+  herramienta **OCR de área** (capa buscable + texto al portapapeles y diálogo). Coordenadas correctas en
+  páginas giradas.
+- **Inspector de propiedades** (`ui/inspector.py`, Ctrl+Mayús+I, visibilidad persistente): anotaciones,
+  imágenes, campos (nombre, descripción, obligatorio, solo lectura, opciones) y página/documento.
+- **Imágenes existentes**: sustituir (proporción conservada), girar 90°, voltear, grises, brillo, contraste,
+  invertir, extraer, posición/tamaño numéricos; todo deshacible. Eliminar una imagen quita también su
+  recurso (antes los datos quedaban en el archivo guardado).
+- **PowerPoint**: interlineado exacto (distancia perpendicular entre líneas base), cuadros por segmento
+  (tramos separados y saltos de párrafo), centrado/derecha/sangría, reducción si la fuente sustituta
+  (fc-match) es más ancha, anclaje superior. Medido con LibreOffice en 5 PDF reales: solapamientos 178→35,
+  líneas fuera de su cuadro 486→131. Prueba renderizada con LibreOffice.
+- **Comparar** (`core/compare.py`, proceso aparte): diferencias por palabras tolerantes a reflujo,
+  emparejamiento de páginas (añadidas/eliminadas), diferencias visuales por teselas (imágenes, gráficos),
+  informe lado a lado con resumen. 23 págs. reales: 1,3 s.
+- **Lotes**: diálogo con progreso global y del archivo en curso, estado por archivo, cancelación (SIGTERM →
+  resultados parciales, salida a medias borrada; escritura atómica `.part`), abrir carpeta.
+- **Voz alta con motor real**: speech-dispatcher (Hablando→Listo por página, voz es_ES, parada al final)
+  y espeak-ng (genera audio); orden de lectura por columnas (ya no `sort=True`).
+- **Memoria**: caché de imágenes compartida entre pestañas (≈2 % de la RAM, 96–192 MB), liberación de
+  páginas a más de 12 de la actual, caché de palabras ≤400 páginas, almacén MuPDF 128 MB. 1500 páginas
+  con imagen: RSS pico 537→217 MB, abrir 0,5 s.
+
+## Correcciones de 0.8
+- Interlineado de PowerPoint usaba la distancia euclídea entre orígenes (líneas centradas → separación enorme).
+- Imagen eliminada seguía en el archivo guardado (recurso /XObject no se quitaba).
+- Escala de grises conservaba el perfil ICC RGB (error de MuPDF «ICC profile (N=3) is not Gray»).
+- Cancelar un lote mataba el proceso: se perdían los resultados y podía quedar un archivo a medias.
+- Al terminar la lectura en voz alta el botón seguía marcado.
+- Cerrar la ventana no liberaba la caché de imágenes de los documentos.
+
 ## Correcciones de 0.7
 - Tras deshacer, una inserción idéntica (texto, imagen, sello) quedaba corrupta por cachés de recursos de MuPDF: la siguiente edición se aplica sobre una copia (`_edit_rebased`).
 - Deshacer/rehacer no actualizaba metadatos ni esquema cacheados por PyMuPDF (`init_doc`).
@@ -43,21 +84,32 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - Exportar a Word/Excel fallaba con caracteres de control; TXT mezclaba texto vertical; PowerPoint no tenía texto editable.
 
 ## Experimental (implementado, sin prueba automática completa)
-- Lectura en voz alta con el motor real del sistema (la lógica está probada con un motor simulado).
 - Mayús para mantener la proporción al redimensionar firmas.
+- Firma digital con certificados de una CA real y sellos de tiempo (TSA): no probado (sin certificado
+  ni red); la cadena de confianza usa las CA del sistema sin descargar CRL/OCSP (`allow_fetching=False`).
 
 ## Limitaciones conocidas
 - Edición integrada: si el texto crece más allá del 80 % de escala, desborda (se avisa); la justificación final puede diferir ~0,7 pt.
 - Asas de redimensión en páginas giradas usan ejes sin rotar.
-- Markdown: tablas sin bordes o giradas complejas salen como texto; subtítulos con la misma fuente que el cuerpo no se detectan como encabezados; maquetaciones muy irregulares pueden alterar el orden; documentos con cientos de tablas tardan (≈50 s / 300 págs. por `find_tables`).
-- PowerPoint: si la fuente del PDF no está instalada, la sustituta puede ser más ancha y los cuadros se tocan.
+- Markdown: tablas sin bordes con celdas multilínea muy irregulares o texto en minúscula al inicio de celda
+  salen como texto; subtítulos sin negrita/numeración/mayúsculas con la fuente del cuerpo no se detectan;
+  documentos con cientos de tablas tardan (≈50 s / 300 págs. por `find_tables`).
+- PowerPoint: quedan desplazamientos de 2–4 pt y algunos solapamientos en maquetaciones muy densas
+  (tablas dibujadas como texto suelto); la reducción por fuente más ancha se limita al 60 %.
+- Firmas: editar y guardar un PDF firmado invalida las firmas (se avisa); no hay guardado incremental.
+- Comparar: diferencias visuales a 40 ppp (cambios menores de 2 pt pueden no detectarse); texto sin
+  palabras (escaneados) solo se compara visualmente y por índice de página.
+- Lotes: la cancelación espera a que termine la página en curso dentro de MuPDF/tesseract (máx. 4 s, luego
+  se fuerza).
+- Inspector: el rectángulo de anotaciones con borde incluye el grosor (±1 pt al aplicar).
 - Zoom extremo: la imagen de página se limita a 24 MP (se escala).
 
-## Pendiente
-1. Firmas criptográficas (PAdES) — candidato pyHanko (MIT).
-2. Empaquetado RPM (spec con `python3-pyside6`, `python3-pymupdf`) y Flatpak; icono de aplicación SVG.
+## Pendiente (0.9)
+1. Empaquetado RPM (spec con `python3-pyside6`, `python3-pymupdf`, `python3-pyhanko`) y Flatpak; icono SVG.
+2. Firmas: guardado incremental de documentos firmados, sello de tiempo (TSA), LTV.
 3. Render por mosaicos para zoom > 400 %; impresión vectorial.
-4. Editor de propiedades de campos (nombre, opciones, obligatorio), cálculo/validación JavaScript.
+4. Cálculo/validación JavaScript de formularios.
 5. Panel de comentarios con respuestas/estado; importar/exportar FDF/XFDF.
-6. Comparar documentos; lectura en voz alta con resaltado de la palabra.
-7. Panel de propiedades lateral persistente (estilo PDFelement) para el objeto seleccionado.
+6. Lectura en voz alta con resaltado de la palabra (speechd no informa de límites de palabra).
+7. Comparar: vista interactiva sincronizada (ahora es un informe PDF).
+8. Word/Excel: medir fidelidad visual renderizada como se hizo con PowerPoint.

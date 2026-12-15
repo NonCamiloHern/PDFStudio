@@ -19,10 +19,13 @@ from ..core import ops
 from .dialogs import ColorButton
 
 Rect = pymupdf.Rect
+SHORT = {"rotate-left": "Girar izq.", "rotate-right": "Girar der.", "flip-h": "Voltear ↔", "flip-v": "Voltear ↕",
+         "gray": "Grises", "invert": "Invertir"}
 
 
 def _spin(v, lo=-10000, hi=10000, step=1.0, dec=1):
     s = QDoubleSpinBox()
+    s.setMinimumWidth(70)
     s.setRange(lo, hi)
     s.setDecimals(dec)
     s.setSingleStep(step)
@@ -37,6 +40,7 @@ class InspectorPanel(QScrollArea):
         self.dw = dw
         self.setObjectName("Inspector")
         self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setMinimumWidth(240)
         self.setMaximumWidth(380)
         self._timer = QTimer(self)
@@ -236,7 +240,10 @@ class InspectorPanel(QScrollArea):
         f = self._form()
         f.addRow("Píxeles", QLabel(f"{info['width']} × {info['height']}"))
         f.addRow("Resolución", QLabel(f"{info['dpi'][0]} × {info['dpi'][1]} ppp"))
-        cs = QLabel(f"{info['colorspace']}, {info['bpc']} bits{' + máscara' if info['mask'] else ''}")
+        csn = info["colorspace"]
+        if csn.startswith("ICCBased("):
+            csn = csn[9:].split(",")[0] + " (ICC)"
+        cs = QLabel(f"{csn}, {info['bpc']} bits{' + máscara' if info['mask'] else ''}")
         cs.setWordWrap(True)
         f.addRow("Color", cs)
         f.addRow("Formato", QLabel(f"{info['ext'].upper()}, {info['bytes'] / 1024:.0f} KB"))
@@ -246,16 +253,19 @@ class InspectorPanel(QScrollArea):
         self.lay.addLayout(g)
         acts = [("Sustituir…", lambda: self.dw.replace_selected_image()),
                 ("Extraer…", lambda: self.dw.extract_selected_image())] + \
-               [(lab, (lambda o=o: self.dw.edit_selected_image(o)))
+               [(SHORT.get(o, lab), (lambda o=o: self.dw.edit_selected_image(o)))
                 for o, lab in ops.IMAGE_EDITS.items() if o not in ("brightness", "contrast")]
         for i, (lab, fn) in enumerate(acts):
             b = QPushButton(lab)
+            b.setToolTip(ops.IMAGE_EDITS.get(next((o for o, v in SHORT.items() if v == lab), ""), lab))
+            b.setMinimumWidth(60)
             b.clicked.connect(lambda _=False, fn=fn: QTimer.singleShot(0, fn))
             g.addWidget(b, i // 2, i % 2)
             self.w["btn:" + lab] = b
         f = self._form()
         for k, lab in (("brightness", "Brillo"), ("contrast", "Contraste")):
             s = QSpinBox()
+            s.setMinimumWidth(60)
             s.setRange(10, 300)
             s.setValue(100)
             s.setSuffix(" %")

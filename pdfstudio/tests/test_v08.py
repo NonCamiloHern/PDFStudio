@@ -460,7 +460,7 @@ def test_compare_core(tmp_path):
     r = compare.report(a, b, out, res=res)
     with pymupdf.open(out) as d:
         assert len(d) == 4 and "Similitud" in d[0].get_text() and "Anexo" in d[3].get_text()
-        assert d[1].rect.width > 1100
+        assert d[1].rect.width > 1100 and d[0].rect == d[1].rect
 
 
 def test_compare_gui(win, tmp_path):

@@ -933,6 +933,7 @@ class BatchRunDialog(QDialog):
         self.state = "running"
         lay = QVBoxLayout(self)
         self.label = QLabel(f"0 de {len(files)} archivos")
+        self.label.setWordWrap(True)
         lay.addWidget(self.label)
         self.total = QProgressBar()
         self.total.setRange(0, len(files))
