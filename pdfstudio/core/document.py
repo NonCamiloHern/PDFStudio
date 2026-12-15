@@ -52,6 +52,7 @@ class Document:
 
     def __init__(self, path: str | None = None, data: bytes | None = None, password: str | None = None):
         self.path = str(Path(path).resolve()) if path else None
+        self.source = self.path
         if data is not None:
             doc = pymupdf.open("pdf", data)
         elif path:
@@ -68,6 +69,7 @@ class Document:
             pdf = doc.convert_to_pdf()
             doc.close()
             doc = pymupdf.open("pdf", pdf)
+            self.source = self.path   # archivo original (para no abrirlo dos veces)
             self.path = None
         if len(doc) == 0:
             doc.close()
@@ -266,6 +268,13 @@ class Document:
         self._struct_version += 1
         self._notify("structure")
 
+    def _refresh_cached(self):
+        """PyMuPDF cachea metadatos y esquema en Python; el journal no los actualiza."""
+        try:
+            self.doc.init_doc()
+        except Exception:
+            pass
+
     def undo(self):
         if not self.can_undo():
             return False
@@ -273,6 +282,7 @@ class Document:
         if e.kind == "j":
             self.doc.journal_undo()
             self.doc._ps_stale = True
+            self._refresh_cached()
         else:
             self._ei = e.epoch_from
         self._pos -= 1
@@ -285,6 +295,7 @@ class Document:
         e = self._hist[self._pos]
         if e.kind == "j":
             self.doc.journal_redo()
+            self._refresh_cached()
         else:
             self._ei = e.epoch_to
         self._pos += 1

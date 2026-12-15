@@ -618,7 +618,8 @@ class MainWindow(QMainWindow):
     def open_path(self, path, password=None):
         path = str(Path(path).resolve())
         for i in range(self.docs.count()):
-            if self.docs.widget(i).document.path == path:
+            d = self.docs.widget(i).document
+            if path in (d.path, d.source):
                 self.doc_tabs.setCurrentIndex(i)
                 self.show_docs()
                 return self.docs.widget(i)
