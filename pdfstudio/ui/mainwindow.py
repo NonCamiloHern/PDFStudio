@@ -67,7 +67,8 @@ def ribbon_spec():
                        ("export:PPTX", "PowerPoint", "ppt", A), ("export:PNG", "PNG", "img-file", A),
                        ("export:JPEG", "JPEG", "img-file", A), ("export:TXT", "Texto", "txt", A),
                        ("export:RTF", "RTF", "txt", A), ("export:HTML", "HTML", "html", A),
-                       ("export:XML", "XML", "xml", A), "|", ("to-pdf", "Archivo a PDF", "to-pdf", A)]),
+                       ("export:XML", "XML", "xml", A), ("export:MD", "Markdown", "md", A), "|",
+                       ("to-pdf", "Archivo a PDF", "to-pdf", A)]),
         ("Proteger", [("encrypt", "Contraseña", "lock", A), ("decrypt", "Quitar contraseña", "unlock", A), "|",
                       ("redact", "Redactar área", "redact", T), ("redact-text", "Redactar texto", "text-select", T),
                       ("apply-redact", "Aplicar redacción", "shield", A), "|",
@@ -1045,13 +1046,17 @@ class MainWindow(QMainWindow):
             out = str(Path(folder) / f"{name}.{'png' if fmt == 'PNG' else 'jpg'}")
             opts = {"dpi": dpi, "overwrite": True}
         else:
-            ext = {"DOCX": "docx", "XLSX": "xlsx", "PPTX": "pptx", "TXT": "txt", "RTF": "rtf", "HTML": "html",
-                   "XML": "xml"}[fmt]
+            opts = {"overwrite": True}
+            if fmt == "MD":
+                dlg = dialogs.MarkdownDialog(self)
+                if dlg.exec() != QDialog.Accepted:
+                    return
+                opts["markdown"] = {**dlg.values(), "source": Path(dw.document.path or name).name}
+            ext = convert.EXPORT_EXT[fmt]
             out = dw.ask_save_path(f"Exportar a {convert.EXPORT_FORMATS[fmt]}", f"{name}.{ext}",
                                    f"{fmt} (*.{ext})")
             if not out:
                 return
-            opts = {"overwrite": True}
         src, tmp = dw.temp_copy()
         self._run_task({"kind": "op", "op": f"export:{fmt}", "src": src, "out": out, "options": opts},
                        f"Exportar a {fmt}", lambda r: self.flash(f"Exportado: {out}"), cleanup=tmp)
@@ -1208,16 +1213,22 @@ class MainWindow(QMainWindow):
         last = self.settings.value("last_dir", str(Path.home()))
         fmt = {"PDF a Word": "DOCX", "PDF a Excel": "XLSX", "PDF a PPT": "PPTX", "PDF a PNG": "PNG",
                "PDF a JPEG": "JPEG", "PDF a imagen": "PNG", "PDF a TXT": "TXT", "PDF a RTF": "RTF",
-               "PDF a HTML": "HTML", "PDF a XML": "XML"}
+               "PDF a HTML": "HTML", "PDF a XML": "XML", "PDF a Markdown": "MD"}
         if name in fmt:
             fs, _ = QFileDialog.getOpenFileNames(self, name, last, "PDF (*.pdf)")
             if not fs:
                 return
+            opts = {}
+            if fmt[name] == "MD":
+                dlg = dialogs.MarkdownDialog(self)
+                if dlg.exec() != QDialog.Accepted:
+                    return
+                opts["markdown"] = dlg.values()
             folder = QFileDialog.getExistingDirectory(self, "Carpeta de salida", str(Path(fs[0]).parent))
             if not folder:
                 return
-            self._run_task({"kind": "batch", "files": fs, "op": f"export:{fmt[name]}", "folder": folder},
-                           name, lambda r: self._batch_report(name, r, folder))
+            self._run_task({"kind": "batch", "files": fs, "op": f"export:{fmt[name]}", "folder": folder,
+                            "options": opts}, name, lambda r: self._batch_report(name, r, folder))
         elif name in ("Word a PDF", "Excel a PDF", "PPT a PDF", "Imagen a PDF", "TXT a PDF", "HTML a PDF",
                       "Archivo a PDF"):
             filt = {"Word a PDF": "Word (*.doc *.docx *.odt *.rtf)", "Excel a PDF": "Excel (*.xls *.xlsx *.ods *.csv)",

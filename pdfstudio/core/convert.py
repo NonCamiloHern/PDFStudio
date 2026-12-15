@@ -17,8 +17,10 @@ from .ops import int_to_rgb
 EXPORT_FORMATS = {
     "DOCX": "Word (.docx)", "XLSX": "Excel (.xlsx)", "PPTX": "PowerPoint (.pptx)", "PNG": "Imágenes PNG",
     "JPEG": "Imágenes JPEG", "TXT": "Texto (.txt)", "RTF": "Texto enriquecido (.rtf)", "HTML": "Página web (.html)",
-    "XML": "XML estructurado (.xml)",
+    "XML": "XML estructurado (.xml)", "MD": "Markdown (.md)",
 }
+EXPORT_EXT = {"DOCX": "docx", "XLSX": "xlsx", "PPTX": "pptx", "TXT": "txt", "RTF": "rtf", "HTML": "html",
+              "XML": "xml", "MD": "md", "PNG": "png", "JPEG": "jpg"}
 IMPORT_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".txt", ".doc", ".docx", ".odt",
               ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp", ".html", ".htm", ".xps", ".epub"}
 OFFICE_EXT = {".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp", ".html", ".htm"}
@@ -29,11 +31,17 @@ def _progress(cb, i, n):
         cb(i, n)
 
 
-def export(doc: pymupdf.Document, fmt: str, out: str, dpi: int = 150, progress=None, pages=None):
+def export(doc: pymupdf.Document, fmt: str, out: str, dpi: int = 150, progress=None, pages=None, options=None):
     """Exporta doc al formato fmt. Para PNG/JPEG out es una carpeta (o un patrón)
-    y se devuelve la lista de archivos; en otro caso la ruta escrita."""
+    y se devuelve la lista de archivos; para MD, la lista de archivos .md (más
+    de uno si se divide); en otro caso la ruta escrita."""
     fmt = fmt.upper()
     pages = list(range(len(doc))) if pages is None else list(pages)
+    if fmt == "MD":
+        from .markdown import to_markdown
+        options = dict(options or {})
+        res = to_markdown(doc, out, options, progress=progress, pages=pages, src_name=options.pop("source", None))
+        return res["files"] if len(res["files"]) > 1 else res["out"]
     fn = {"DOCX": to_docx, "XLSX": to_xlsx, "PPTX": to_pptx, "PNG": to_images, "JPEG": to_images,
           "TXT": to_txt, "RTF": to_rtf, "HTML": to_html, "XML": to_xml}[fmt]
     if fmt in ("PNG", "JPEG"):

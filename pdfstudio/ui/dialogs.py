@@ -538,6 +538,10 @@ class BatchDialog(QDialog):
         f.addRow("Texto / contraseña", self.text)
         f.addRow("Carpeta de salida", fr)
         lay.addLayout(f)
+        self.md = MarkdownOptionsWidget(self)
+        lay.addWidget(self.md)
+        self.op.currentIndexChanged.connect(self._sync)
+        self._sync()
         lay.addWidget(buttons(self, "Procesar"))
         self.resize(560, 460)
 
@@ -549,9 +553,17 @@ class BatchDialog(QDialog):
             if not self.files.findItems(f, Qt.MatchExactly):
                 self.files.addItem(f)
 
+    def _sync(self):
+        op = self.op.currentData()
+        self.md.setVisible(op == "export:MD")
+        self.level.setEnabled(op == "compress")
+        self.text.setEnabled(op in ("encrypt", "watermark", "number"))
+
     def values(self):
         op = self.op.currentData()
         opts = {"level": self.level.currentText()}
+        if op == "export:MD":
+            opts["markdown"] = self.md.values()
         t = self.text.text()
         if op == "encrypt":
             opts["password"] = t
@@ -571,3 +583,69 @@ class BatchDialog(QDialog):
             QMessageBox.warning(self, "Lotes", "La carpeta de salida no existe")
             return
         super().accept()
+
+
+class MarkdownOptionsWidget(QWidget):
+    """Opciones de PDF → Markdown (también se usan en el diálogo de lotes)."""
+
+    def __init__(self, parent=None, folder_option=True):
+        super().__init__(parent)
+        f = QFormLayout(self)
+        f.setContentsMargins(0, 0, 0, 0)
+        self.images = QCheckBox("Exportar imágenes y figuras a una carpeta asociada")
+        self.images.setChecked(True)
+        self.page_refs = QCheckBox("Incluir referencias de página (<!-- página N -->)")
+        self.page_refs.setChecked(True)
+        self.strip = QCheckBox("Quitar cabeceras, pies y números de página repetidos")
+        self.strip.setChecked(True)
+        self.tables = QCheckBox("Detectar tablas")
+        self.tables.setChecked(True)
+        self.ocr = QComboBox()
+        for k, v in (("auto", "Automático (páginas escaneadas o ilegibles)"), ("always", "Todas las páginas"),
+                     ("never", "Nunca")):
+            self.ocr.addItem(v, k)
+        self.lang = QComboBox()
+        for k, v in (("spa+eng", "Español + inglés"), ("spa", "Español"), ("eng", "Inglés")):
+            self.lang.addItem(v, k)
+        self.split = QComboBox()
+        for k, v in (("none", "Un solo archivo"), ("chapters", "Un archivo por capítulo"),
+                     ("pages", "Un archivo por rango de páginas")):
+            self.split.addItem(v, k)
+        self.split_pages = QSpinBox()
+        self.split_pages.setRange(1, 5000)
+        self.split_pages.setValue(50)
+        self.split_pages.setSuffix(" páginas")
+        self.split_pages.setEnabled(False)
+        self.split.currentIndexChanged.connect(lambda: self.split_pages.setEnabled(self.split.currentData() == "pages"))
+        for w in (self.images, self.page_refs, self.strip, self.tables):
+            f.addRow(w)
+        f.addRow("OCR", self.ocr)
+        f.addRow("Idioma OCR", self.lang)
+        f.addRow("Dividir", self.split)
+        f.addRow("Tamaño del rango", self.split_pages)
+
+    def values(self) -> dict:
+        return {"images": self.images.isChecked(), "page_refs": self.page_refs.isChecked(),
+                "strip_headers": self.strip.isChecked(), "tables": self.tables.isChecked(),
+                "ocr": self.ocr.currentData(), "language": self.lang.currentData(),
+                "split": self.split.currentData(), "split_pages": self.split_pages.value()}
+
+
+class MarkdownDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("PDF a Markdown")
+        lay = QVBoxLayout(self)
+        info = QLabel("Markdown fiel al documento para lectura y procesamiento por IA: encabezados, párrafos, "
+                      "listas, tablas, enlaces, negritas y cursivas, en orden de lectura (también multicolumna). "
+                      "No se resume ni se añade contenido.")
+        info.setWordWrap(True)
+        info.setProperty("muted", True)
+        lay.addWidget(info)
+        self.opts = MarkdownOptionsWidget(self)
+        lay.addWidget(self.opts)
+        lay.addWidget(buttons(self, "Convertir"))
+        self.resize(500, 0)
+
+    def values(self):
+        return self.opts.values()

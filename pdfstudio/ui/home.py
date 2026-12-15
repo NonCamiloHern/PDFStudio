@@ -17,12 +17,13 @@ from . import icons, theme
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "pdfstudio" / "thumbs"
 
 GROUPS = {
-    "Populares": [("PDF a Word", "word"), ("Comprimir PDF", "compress"), ("Unir PDF", "merge"),
+    "Populares": [("PDF a Word", "word"), ("PDF a Markdown", "md"), ("Comprimir PDF", "compress"), ("Unir PDF", "merge"),
                   ("Dividir PDF", "split"), ("OCR", "ocr"), ("Proteger PDF", "lock"), ("PDF a imagen", "img-file"),
                   ("Imagen a PDF", "to-pdf")],
     "Convertir desde PDF": [("PDF a Word", "word"), ("PDF a Excel", "excel"), ("PDF a PPT", "ppt"),
                             ("PDF a PNG", "img-file"), ("PDF a JPEG", "img-file"), ("PDF a TXT", "txt"),
-                            ("PDF a RTF", "txt"), ("PDF a HTML", "html"), ("PDF a XML", "xml")],
+                            ("PDF a RTF", "txt"), ("PDF a HTML", "html"), ("PDF a XML", "xml"),
+                            ("PDF a Markdown", "md")],
     "Convertir a PDF": [("Word a PDF", "word"), ("Excel a PDF", "excel"), ("PPT a PDF", "ppt"),
                         ("Imagen a PDF", "img-file"), ("TXT a PDF", "txt"), ("HTML a PDF", "html")],
     "Organizar": [("Unir PDF", "merge"), ("Dividir PDF", "split"), ("Comprimir PDF", "compress"),

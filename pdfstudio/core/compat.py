@@ -18,6 +18,10 @@ if _orig is not None and not getattr(_orig, "_pdfstudio", False):
     _have_operation._pdfstudio = True
     pymupdf.JM_have_operation = _have_operation
 
+# Sin el aviso de pymupdf_layout en stdout (rompería el protocolo del worker).
+if hasattr(pymupdf, "no_recommend_layout"):
+    pymupdf.no_recommend_layout()
+
 # Silenciar advertencias de MuPDF en stderr (se consultan con pymupdf.TOOLS.mupdf_warnings()).
 try:
     pymupdf.TOOLS.mupdf_display_warnings(False)

@@ -112,7 +112,7 @@ def output_name(src: str, folder: str, op: str):
         fmt = op.split(":")[1]
         if fmt in ("PNG", "JPEG"):
             return str(Path(folder) / f"{stem}-imagenes")
-        return str(Path(folder) / f"{stem}.{ {'DOCX': 'docx', 'XLSX': 'xlsx', 'PPTX': 'pptx', 'TXT': 'txt', 'RTF': 'rtf', 'HTML': 'html', 'XML': 'xml'}[fmt]}")
+        return str(Path(folder) / f"{stem}.{convert.EXPORT_EXT[fmt]}")
     suffix = {"compress": "-comprimido", "ocr": "-ocr", "encrypt": "-protegido", "watermark": "-marca",
               "number": "-numerado", "to_pdf": ""}[op]
     target = Path(folder) / f"{stem}{suffix}.pdf"
@@ -141,6 +141,7 @@ def run_op(op: str, src: str, out: str, opts: dict, progress=None):
         with pymupdf.open(src) as d:
             if d.needs_pass:
                 raise ValueError("PDF protegido")
-            res = convert.export(d, fmt, out, dpi=int(opts.get("dpi", 150)), progress=progress)
+            res = convert.export(d, fmt, out, dpi=int(opts.get("dpi", 150)), progress=progress,
+                                 options=opts.get("markdown"))
         return {"out": res if isinstance(res, str) else out, "files": res if isinstance(res, list) else [res]}
     raise ValueError(f"Operación desconocida: {op}")
