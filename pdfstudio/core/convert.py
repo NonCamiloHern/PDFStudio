@@ -1,0 +1,371 @@
+"""Conversiones desde y hacia PDF. Sin Qt: se usan desde la interfaz y desde
+el proceso de trabajo en segundo plano (pdfstudio.worker)."""
+from __future__ import annotations
+
+import html
+import io
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pymupdf
+
+from . import compat  # noqa: F401
+from .ops import int_to_rgb
+
+EXPORT_FORMATS = {
+    "DOCX": "Word (.docx)", "XLSX": "Excel (.xlsx)", "PPTX": "PowerPoint (.pptx)", "PNG": "Imágenes PNG",
+    "JPEG": "Imágenes JPEG", "TXT": "Texto (.txt)", "RTF": "Texto enriquecido (.rtf)", "HTML": "Página web (.html)",
+    "XML": "XML estructurado (.xml)",
+}
+IMPORT_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".txt", ".doc", ".docx", ".odt",
+              ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp", ".html", ".htm", ".xps", ".epub"}
+OFFICE_EXT = {".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp", ".html", ".htm"}
+
+
+def _progress(cb, i, n):
+    if cb:
+        cb(i, n)
+
+
+def export(doc: pymupdf.Document, fmt: str, out: str, dpi: int = 150, progress=None, pages=None):
+    """Exporta doc al formato fmt. Para PNG/JPEG out es una carpeta (o un patrón)
+    y se devuelve la lista de archivos; en otro caso la ruta escrita."""
+    fmt = fmt.upper()
+    pages = list(range(len(doc))) if pages is None else list(pages)
+    fn = {"DOCX": to_docx, "XLSX": to_xlsx, "PPTX": to_pptx, "PNG": to_images, "JPEG": to_images,
+          "TXT": to_txt, "RTF": to_rtf, "HTML": to_html, "XML": to_xml}[fmt]
+    if fmt in ("PNG", "JPEG"):
+        return fn(doc, out, fmt, dpi, progress, pages)
+    return fn(doc, out, progress, pages)
+
+
+# ------------------------------------------------------------------- imágenes
+def to_images(doc, out, fmt="PNG", dpi=150, progress=None, pages=None):
+    out = Path(out)
+    if out.suffix.lower() in (".png", ".jpg", ".jpeg"):
+        folder, stem = out.parent, out.stem
+    else:
+        folder, stem = out, Path(doc.name or "documento").stem or "documento"
+    folder.mkdir(parents=True, exist_ok=True)
+    ext = "png" if fmt == "PNG" else "jpg"
+    files = []
+    for i, pno in enumerate(pages):
+        pix = doc[pno].get_pixmap(dpi=dpi, alpha=False)
+        target = folder / f"{stem}-{pno + 1:0{len(str(len(doc)))}d}.{ext}"
+        if fmt == "PNG":
+            pix.save(str(target))
+        else:
+            pix.save(str(target), jpg_quality=90)
+        files.append(str(target))
+        _progress(progress, i + 1, len(pages))
+    return files
+
+
+# ---------------------------------------------------------------------- texto
+def to_txt(doc, out, progress=None, pages=None):
+    parts = []
+    for i, pno in enumerate(pages):
+        parts.append(doc[pno].get_text("text", sort=True))
+        _progress(progress, i + 1, len(pages))
+    Path(out).write_text("\n\f".join(parts), encoding="utf-8")
+    return out
+
+
+def _rtf_escape(t):
+    out = []
+    for c in t:
+        if c in "\\{}":
+            out.append("\\" + c)
+        elif c == "\n":
+            out.append("\\par\n")
+        elif ord(c) < 128:
+            out.append(c)
+        else:
+            for k in range(0, len(c.encode("utf-16-le")), 2):
+                v = int.from_bytes(c.encode("utf-16-le")[k:k + 2], "little")
+                out.append("\\u%d?" % (v if v < 32768 else v - 65536))
+    return "".join(out)
+
+
+def to_rtf(doc, out, progress=None, pages=None):
+    """RTF con párrafos, tamaños, negrita/cursiva y colores."""
+    colors = [(0, 0, 0)]
+    body = []
+    for i, pno in enumerate(pages):
+        if i:
+            body.append("\\page\n")
+        for b in doc[pno].get_text("dict", sort=True)["blocks"]:
+            if b.get("type") != 0:
+                continue
+            body.append("\\pard ")
+            for line in b["lines"]:
+                for s in line["spans"]:
+                    rgb = tuple(round(x * 255) for x in int_to_rgb(s["color"]))
+                    if rgb not in colors:
+                        colors.append(rgb)
+                    ci = colors.index(rgb)
+                    bold, italic = s["flags"] & 16, s["flags"] & 2
+                    body.append("{\\fs%d\\cf%d%s%s %s}" % (round(s["size"] * 2), ci, "\\b" if bold else "",
+                                                          "\\i" if italic else "", _rtf_escape(s["text"])))
+                body.append(" ")
+            body.append("\\par\n")
+        _progress(progress, i + 1, len(pages))
+    table = "{\\colortbl;" + "".join("\\red%d\\green%d\\blue%d;" % c for c in colors[1:]) + "}"
+    Path(out).write_text("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Liberation Sans;}}" + table + "\n" + "".join(body) + "}",
+                         encoding="ascii")
+    return out
+
+
+def to_html(doc, out, progress=None, pages=None):
+    parts = ['<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>%s</title>'
+             '<style>body{background:#eee;margin:0;padding:20px}.page{background:#fff;margin:0 auto 20px;'
+             'box-shadow:0 1px 4px #0003;position:relative;overflow:hidden}</style></head><body>'
+             % html.escape(Path(doc.name or "documento").stem)]
+    for i, pno in enumerate(pages):
+        x = doc[pno].get_text("html")
+        parts.append(x.replace('<div id="page0"', f'<div class="page" id="page{pno + 1}"', 1))
+        _progress(progress, i + 1, len(pages))
+    parts.append("</body></html>")
+    Path(out).write_text("\n".join(parts), encoding="utf-8")
+    return out
+
+
+def to_xml(doc, out, progress=None, pages=None):
+    import xml.etree.ElementTree as ET
+    root = ET.Element("document", pages=str(len(doc)), title=doc.metadata.get("title") or "")
+    for i, pno in enumerate(pages):
+        page = doc[pno]
+        pe = ET.SubElement(root, "page", number=str(pno + 1), width=f"{page.rect.width:g}",
+                           height=f"{page.rect.height:g}")
+        for b in page.get_text("dict", sort=True)["blocks"]:
+            if b.get("type") == 1:
+                ET.SubElement(pe, "image", bbox=" ".join(f"{v:.1f}" for v in b["bbox"]))
+                continue
+            be = ET.SubElement(pe, "block", bbox=" ".join(f"{v:.1f}" for v in b["bbox"]))
+            for line in b["lines"]:
+                le = ET.SubElement(be, "line")
+                for s in line["spans"]:
+                    se = ET.SubElement(le, "span", font=s["font"], size=f"{s['size']:.1f}",
+                                       color=f"#{s['color']:06x}")
+                    se.text = s["text"]
+        _progress(progress, i + 1, len(pages))
+    ET.indent(root)
+    ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
+    return out
+
+
+# ----------------------------------------------------------------------- Word
+def to_docx(doc, out, progress=None, pages=None):
+    from docx import Document as Docx
+    from docx.enum.text import WD_BREAK
+    from docx.shared import Pt, RGBColor, Emu
+
+    w = Docx()
+    sec = w.sections[0]
+    if pages:
+        r = doc[pages[0]].rect
+        sec.page_width, sec.page_height = Emu(int(r.width * 12700)), Emu(int(r.height * 12700))
+        for m in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
+            setattr(sec, m, Emu(int(36 * 12700)))
+    usable = (sec.page_width - sec.left_margin - sec.right_margin)
+    for i, pno in enumerate(pages):
+        page = doc[pno]
+        if i:
+            w.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        tables = []
+        try:
+            tables = [t for t in page.find_tables().tables if t.row_count > 1 and t.col_count > 1]
+        except Exception:
+            tables = []
+        tboxes = [pymupdf.Rect(t.bbox) for t in tables]
+        items = []
+        for t in tables:
+            items.append((t.bbox[1], "table", t))
+        d = page.get_text("dict", sort=True, flags=pymupdf.TEXTFLAGS_DICT | pymupdf.TEXT_PRESERVE_IMAGES)
+        for b in d["blocks"]:
+            r = pymupdf.Rect(b["bbox"])
+            if any(r.intersects(t) and (r & t).get_area() > r.get_area() * .5 for t in tboxes):
+                continue
+            items.append((b["bbox"][1], "block", b))
+        for _, kind, obj in sorted(items, key=lambda x: x[0]):
+            if kind == "table":
+                data = obj.extract()
+                tab = w.add_table(rows=len(data), cols=max(len(r) for r in data))
+                tab.style = "Table Grid"
+                for ri, row in enumerate(data):
+                    for ci, cell in enumerate(row):
+                        tab.cell(ri, ci).text = (cell or "").strip()
+                continue
+            b = obj
+            if b.get("type") == 1:
+                try:
+                    img = b.get("image")
+                    if img:
+                        width = min(Emu(int((b["bbox"][2] - b["bbox"][0]) * 12700)), usable)
+                        w.add_picture(io.BytesIO(img), width=width)
+                except Exception:
+                    pass
+                continue
+            p = w.add_paragraph()
+            indent = b["bbox"][0] - 36
+            if indent > 4:
+                p.paragraph_format.left_indent = Pt(min(indent, 200))
+            p.paragraph_format.space_after = Pt(4)
+            for li, line in enumerate(b["lines"]):
+                for s in line["spans"]:
+                    run = p.add_run(s["text"])
+                    run.font.size = Pt(round(s["size"] * 2) / 2)
+                    run.bold = bool(s["flags"] & 16) or "Bold" in s["font"]
+                    run.italic = bool(s["flags"] & 2) or "Italic" in s["font"]
+                    c = s["color"]
+                    if c:
+                        run.font.color.rgb = RGBColor(c >> 16 & 255, c >> 8 & 255, c & 255)
+                    fam = s["font"].split("+")[-1].split("-")[0].split(",")[0]
+                    if fam:
+                        run.font.name = fam
+                if li < len(b["lines"]) - 1:
+                    p.add_run(" ")
+        _progress(progress, i + 1, len(pages))
+    w.save(out)
+    return out
+
+
+# ---------------------------------------------------------------------- Excel
+def to_xlsx(doc, out, progress=None, pages=None):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    wb.remove(wb.active)
+    for i, pno in enumerate(pages):
+        page = doc[pno]
+        try:
+            tables = page.find_tables().tables
+        except Exception:
+            tables = []
+        ws = wb.create_sheet(f"Página {pno + 1}"[:31])
+        if tables:
+            row = 1
+            for t in tables:
+                for r in t.extract():
+                    for c, v in enumerate(r, 1):
+                        cell = ws.cell(row=row, column=c, value=_num(v))
+                    row += 1
+                row += 1
+            for c in ws[1]:
+                c.font = Font(bold=True)
+        else:
+            # Sin tablas: una fila por línea, columnas por huecos grandes.
+            for line in _lines_as_columns(page):
+                ws.append([_num(x) for x in line])
+        _progress(progress, i + 1, len(pages))
+    wb.save(out)
+    return out
+
+
+def _num(v):
+    if v is None:
+        return None
+    s = str(v).strip()
+    try:
+        t = s.replace(".", "").replace(",", ".") if s.count(",") == 1 and s.replace(",", "").replace(".", "").isdigit() else s
+        return int(t) if t.lstrip("-").isdigit() else float(t)
+    except ValueError:
+        return s
+
+
+def _lines_as_columns(page):
+    words = page.get_text("words", sort=True)
+    rows = []
+    for w in words:
+        if rows and abs(rows[-1][0] - w[3]) < 3:
+            rows[-1][1].append(w)
+        else:
+            rows.append([w[3], [w]])
+    out = []
+    for _, ws in rows:
+        cols, cur, last = [], [], None
+        for w in sorted(ws, key=lambda w: w[0]):
+            if last is not None and w[0] - last > (w[3] - w[1]) * 1.5:
+                cols.append(" ".join(cur))
+                cur = []
+            cur.append(w[4])
+            last = w[2]
+        cols.append(" ".join(cur))
+        out.append(cols)
+    return out
+
+
+# ----------------------------------------------------------------- PowerPoint
+def to_pptx(doc, out, progress=None, pages=None):
+    from pptx import Presentation
+    from pptx.util import Emu
+    prs = Presentation()
+    if pages:
+        r = doc[pages[0]].rect
+        prs.slide_width, prs.slide_height = Emu(int(r.width * 12700)), Emu(int(r.height * 12700))
+    for i, pno in enumerate(pages):
+        page = doc[pno]
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        pix = page.get_pixmap(dpi=150, alpha=False)
+        ratio = min(prs.slide_width / pix.width, prs.slide_height / pix.height)
+        w, h = int(pix.width * ratio), int(pix.height * ratio)
+        slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), (prs.slide_width - w) // 2,
+                                 (prs.slide_height - h) // 2, width=w, height=h)
+        # Texto de la página en las notas para que sea buscable/editable.
+        slide.notes_slide.notes_text_frame.text = page.get_text("text", sort=True)
+        _progress(progress, i + 1, len(pages))
+    prs.save(out)
+    return out
+
+
+# ------------------------------------------------------------------ hacia PDF
+def to_pdf(src: str, out: str):
+    """Convierte imagen/texto/documento ofimático a PDF."""
+    ext = Path(src).suffix.lower()
+    if ext == ".txt":
+        text = Path(src).read_text(encoding="utf-8", errors="replace")
+        story = pymupdf.Story(html="<pre style='font-family:monospace;font-size:10pt;white-space:pre-wrap'>"
+                              + html.escape(text) + "</pre>")
+        writer = pymupdf.DocumentWriter(out)
+        mediabox = pymupdf.paper_rect("a4")
+        where = mediabox + (50, 50, -50, -50)
+        more = True
+        while more:
+            dev = writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev)
+            writer.end_page()
+        writer.close()
+        return out
+    if ext in OFFICE_EXT:
+        exe = shutil.which("libreoffice") or shutil.which("soffice")
+        if not exe:
+            raise RuntimeError("Instala LibreOffice para convertir documentos ofimáticos: sudo dnf install libreoffice")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([exe, "--headless", "--norestore", f"-env:UserInstallation=file://{tmp}/profile",
+                            "--convert-to", "pdf", "--outdir", tmp, src], check=True, timeout=300,
+                           capture_output=True)
+            produced = Path(tmp) / (Path(src).stem + ".pdf")
+            if not produced.exists():
+                raise RuntimeError("LibreOffice no generó el PDF")
+            shutil.move(str(produced), out)
+        return out
+    with pymupdf.open(src) as d:
+        if d.is_pdf:
+            d.save(out, garbage=3, deflate=True)
+        else:
+            with pymupdf.open("pdf", d.convert_to_pdf()) as pdf:
+                pdf.save(out, garbage=3, deflate=True)
+    return out
+
+
+def images_to_pdf(files, out):
+    with pymupdf.open() as d:
+        for f in files:
+            with pymupdf.open(f) as im:
+                with pymupdf.open("pdf", im.convert_to_pdf()) as pdf:
+                    d.insert_pdf(pdf)
+        d.save(out, garbage=3, deflate=True)
+    return out
