@@ -748,6 +748,16 @@ class DigitalSignDialog(QDialog):
         f.addRow("Tipo", self.mode)
         self.certify = QCheckBox("Certificar (solo se permitirá rellenar formularios después)")
         f.addRow(self.certify)
+        tsa = settings.value("sign/tsa", "") if settings else ""
+        self.ts = QCheckBox("Añadir sello de tiempo (RFC 3161, PAdES B-T)")
+        self.ts.setToolTip("Una autoridad de sellado certifica la hora de la firma. Solo se envía el resumen "
+                           "criptográfico, nunca el documento.")
+        self.tsa = QLineEdit(tsa or "http://timestamp.digicert.com")
+        self.ts.setChecked(bool(tsa))
+        self.tsa.setEnabled(bool(tsa))
+        self.ts.toggled.connect(self.tsa.setEnabled)
+        f.addRow(self.ts)
+        f.addRow("Servidor TSA", self.tsa)
         f.addRow(buttons(self, "Firmar"))
         self.resize(520, 0)
 
@@ -766,7 +776,9 @@ class DigitalSignDialog(QDialog):
     def accept(self):
         from ..core import sign
         try:
-            sign.certificate_info(self.cert.text(), self.pw.text())
+            sign.check_signing_certificate(self.cert.text(), self.pw.text())
+            if self.ts.isChecked() and not self.tsa.text().strip().lower().startswith(("http://", "https://")):
+                raise ValueError("La dirección del servidor de sellado debe empezar por http:// o https://")
         except (ValueError, OSError) as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
@@ -774,13 +786,15 @@ class DigitalSignDialog(QDialog):
             self.settings.setValue("sign/cert", self.cert.text())
             self.settings.setValue("sign/reason", self.reason.text())
             self.settings.setValue("sign/location", self.location.text())
+            self.settings.setValue("sign/tsa", self.tsa.text().strip() if self.ts.isChecked() else "")
         super().accept()
 
     def values(self):
         mode, field = self.mode.currentData()
         return {"p12": self.cert.text(), "password": self.pw.text(), "reason": self.reason.text(),
                 "location": self.location.text(), "contact": self.contact.text(), "mode": mode, "field": field,
-                "certify": self.certify.isChecked()}
+                "certify": self.certify.isChecked(),
+                "tsa_url": self.tsa.text().strip() if self.ts.isChecked() else ""}
 
 
 class SignatureReportDialog(QDialog):
@@ -799,9 +813,15 @@ class SignatureReportDialog(QDialog):
             box.setTextFormat(Qt.RichText)
             col = "#34c759" if ok and r.get("trusted") else ("#ff9500" if ok else "#ff3b30")
             when = (r.get("time") or "—").replace("T", " ")[:19]
-            box.setText(f"<b style='color:{col}'>{'✔' if ok else '✖'} {r['field']}</b> — {r.get('signer') or '?'}"
-                        f"<br>Fecha: {when}" + (f"<br>Motivo: {r['reason']}" if r.get("reason") else "") +
-                        f"<br>{r['summary']}")
+            from html import escape as e   # nombres y motivo proceden del PDF: no interpretar su HTML
+            ts = r.get("timestamp")
+            box.setText(f"<b style='color:{col}'>{'✔' if ok else '✖'} {e(str(r['field']))}</b> — "
+                        f"{e(r.get('signer') or '?')}"
+                        + (f" <span style='color:gray'>(emisor: {e(r['issuer'])})</span>" if r.get("issuer") else "")
+                        + f"<br>Fecha: {when}" + (" (sello de tiempo)" if ts else " (declarada por el firmante)")
+                        + (f"<br>Motivo: {e(r['reason'])}" if r.get("reason") else "")
+                        + (f"<br>Certificado válido hasta {r['cert_not_after'][:10]}" if r.get("cert_not_after") else "")
+                        + f"<br>{e(r['summary'])}")
             lay.addWidget(box)
         self.trust_file = None
         row = QHBoxLayout()

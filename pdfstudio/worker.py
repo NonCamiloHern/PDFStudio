@@ -105,6 +105,13 @@ def main(argv=None):
             from pdfstudio.core import compare
             results = compare.report(job["a"], job["b"], job["out"],
                                      progress=lambda a, b: say("PROGRESS", a, b, '""'))
+        elif kind == "sign":            # con sello de tiempo: la red no bloquea la interfaz
+            from pdfstudio.core import sign
+            say("PROGRESS", 0, 1, '""')
+            results = sign.sign_file(job["src"], job["out"], job["p12"], job["password"], **job.get("options", {}))
+        elif kind == "verify":          # validación en línea (OCSP/CRL)
+            from pdfstudio.core import sign
+            results = sign.verify_file(job["src"], job.get("trust"), online=job.get("online", False))
         elif kind == "op":
             results = tools.run_op(job["op"], job["src"], job["out"], job.get("options", {}),
                                    progress=lambda a, b: say("PROGRESS", a, b, '""'))

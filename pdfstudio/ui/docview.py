@@ -1073,10 +1073,12 @@ class DocumentWidget(QWidget):
             out = self.ask_save_path("Guardar documento firmado", f"{Path(self.document.name).stem}-firmado.pdf")
             if not out:
                 return None
-            signed = sign.sign_bytes(data, vals["p12"], vals["password"], field=vals.get("field"), page=pno,
-                                     rect=rect if vals["mode"] == "draw" else None, reason=vals["reason"],
-                                     location=vals["location"], contact=vals["contact"],
-                                     certify=vals.get("certify", False))
+            kw = dict(field=vals.get("field"), page=pno, rect=list(rect) if rect is not None and
+                      vals["mode"] == "draw" else None, reason=vals["reason"], location=vals["location"],
+                      contact=vals["contact"], certify=vals.get("certify", False))
+            if vals.get("tsa_url"):
+                return self._sign_in_worker(data, out, vals, dict(kw, tsa_url=vals["tsa_url"]))
+            signed = sign.sign_bytes(data, vals["p12"], vals["password"], **kw)
             tmp = out + ".tmp"
             Path(tmp).write_bytes(signed)
             os.replace(tmp, out)
@@ -1087,6 +1089,30 @@ class DocumentWidget(QWidget):
         self.openRequested.emit(out)
         return out
 
+    def _sign_in_worker(self, data, out, vals, kw):
+        """Firma con sello de tiempo en el proceso auxiliar (la petición a la TSA no congela la ventana)."""
+        import tempfile
+        fd, src = tempfile.mkstemp(suffix=".pdf", prefix="pdfstudio-sign-")   # 0600
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        job = {"kind": "sign", "src": src, "out": out, "p12": vals["p12"], "password": vals["password"],
+               "options": kw}
+        task = Task(job, self, "Firma digital", "Firmando y solicitando el sello de tiempo…", dialog_parent=self)
+
+        def done(_res):
+            os.unlink(src)
+            self.message.emit(f"Documento firmado con sello de tiempo: {out}")
+            self.openRequested.emit(out)
+
+        def failed(msg):
+            os.unlink(src) if os.path.exists(src) else None
+            self.error(f"Firma digital: {msg}")
+        task.finished.connect(done)
+        task.failed.connect(failed)
+        task.start()
+        self._sign_task = task
+        return task
+
     def verify_signatures(self):
         from ..core import sign
         while True:
@@ -1094,7 +1120,8 @@ class DocumentWidget(QWidget):
             if isinstance(trust, str):
                 trust = [trust]
             try:
-                res = sign.verify_bytes(self.signed_source(warn=False), trust)
+                online = bool(self.settings and self.settings.value("sign/online", False, bool))
+                res = self._verify_online(trust) if online else sign.verify_bytes(self.signed_source(warn=False), trust)
             except Exception as e:
                 self.error(f"Validar firmas: {e}")
                 return None
@@ -1105,6 +1132,25 @@ class DocumentWidget(QWidget):
                 self.settings.setValue("sign/trust", trust + [dlg.trust_file])
                 continue
             return res
+
+    def _verify_online(self, trust):
+        """Validación con OCSP/CRL en el proceso auxiliar, con diálogo de progreso cancelable."""
+        import tempfile
+        from PySide6.QtCore import QEventLoop
+        fd, src = tempfile.mkstemp(suffix=".pdf", prefix="pdfstudio-verify-")
+        with os.fdopen(fd, "wb") as f:
+            f.write(self.signed_source(warn=False))
+        box, loop = {}, QEventLoop()
+        task = Task({"kind": "verify", "src": src, "trust": trust, "online": True}, self, "Validar firmas",
+                    "Comprobando revocación de certificados (OCSP/CRL)…", dialog_parent=self)
+        task.finished.connect(lambda r: (box.setdefault("r", r), loop.quit()))
+        task.failed.connect(lambda m: (box.setdefault("e", m), loop.quit()))
+        task.start()
+        loop.exec()
+        os.unlink(src)
+        if "e" in box:
+            raise RuntimeError(box["e"])
+        return box.get("r") or []
 
     def ask_save_path(self, title, name, filt="PDF (*.pdf)"):
         base = Path(self.document.path).parent if self.document.path else Path.home()

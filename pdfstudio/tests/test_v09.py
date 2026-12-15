@@ -433,3 +433,170 @@ def test_dependency_licenses_compatible():
     bad = {k: v for k, v in seen.items() if v is not None and not any(o in v for o in ok)}
     assert not bad, bad
     assert "AGPL" in (ROOT / "LICENSE").read_text()[:3000] or "AFFERO" in (ROOT / "LICENSE").read_text()[:3000]
+
+
+# ------------------------------------------------- sellado de tiempo
+def _ca_and_tsa(folder: Path):
+    """CA raíz + certificado de TSA (EKU timeStamping crítico), en formatos cryptography y asn1crypto."""
+    import datetime as dt
+    from asn1crypto import keys as akeys, x509 as ax509
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    now = dt.datetime.now(dt.timezone.utc)
+
+    def name(cn):
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca = (x509.CertificateBuilder().subject_name(name("CA de prueba")).issuer_name(name("CA de prueba"))
+          .public_key(ca_key.public_key()).serial_number(1).not_valid_before(now - dt.timedelta(days=1))
+          .not_valid_after(now + dt.timedelta(days=30))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+          .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+          .sign(ca_key, hashes.SHA256()))
+    tsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    tsa = (x509.CertificateBuilder().subject_name(name("TSA de prueba")).issuer_name(ca.subject)
+           .public_key(tsa_key.public_key()).serial_number(2).not_valid_before(now - dt.timedelta(days=1))
+           .not_valid_after(now + dt.timedelta(days=30))
+           .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+           .sign(ca_key, hashes.SHA256()))
+    root_pem = folder / "ca.pem"
+    root_pem.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    a_tsa = ax509.Certificate.load(tsa.public_bytes(serialization.Encoding.DER))
+    a_ca = ax509.Certificate.load(ca.public_bytes(serialization.Encoding.DER))
+    a_key = akeys.PrivateKeyInfo.load(tsa_key.private_bytes(serialization.Encoding.DER,
+                                                            serialization.PrivateFormat.PKCS8,
+                                                            serialization.NoEncryption()))
+    return a_tsa, a_key, a_ca, str(root_pem)
+
+
+@pytest.fixture
+def tsa_server(tmp_path):
+    """Servidor TSA RFC 3161 real por HTTP en 127.0.0.1 (respuestas firmadas por DummyTimeStamper)."""
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from asn1crypto import tsp
+    from pyhanko.sign.timestamps import DummyTimeStamper
+    from pyhanko_certvalidator.registry import SimpleCertificateStore
+    cert, key, ca, root_pem = _ca_and_tsa(tmp_path)
+    stamper = DummyTimeStamper(tsa_cert=cert, tsa_key=key, certs_to_embed=SimpleCertificateStore.from_certs([ca]))
+    hits = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            hits.append(self.headers.get("Content-Type"))
+            req = tsp.TimeStampReq.load(body)
+            resp = asyncio.run(stamper.async_request_tsa_response(req)).dump()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/timestamp-reply")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield {"url": f"http://127.0.0.1:{srv.server_address[1]}/tsa", "root": root_pem, "hits": hits}
+    srv.shutdown()
+
+
+def _signed_sample(tmp_path, sample, **kw):
+    from pdfstudio.core import sign
+    p12 = str(tmp_path / "yo.p12")
+    sign.create_self_signed(p12, "Ana Prueba", "pw")
+    return p12, sign.sign_bytes(Path(sample).read_bytes(), p12, "pw", reason="Aprobado", **kw)
+
+
+def test_sign_with_rfc3161_timestamp(tmp_path, sample, tsa_server):
+    from pdfstudio.core import sign
+    p12, data = _signed_sample(tmp_path, sample, tsa_url=tsa_server["url"])
+    assert tsa_server["hits"] and set(tsa_server["hits"]) == {"application/timestamp-query"}
+    res = sign.verify_bytes(data)
+    assert len(res) == 1 and res[0]["ok"], res
+    ts = res[0]["timestamp"]
+    assert ts["intact"] and ts["valid"] and not ts["trusted"] and ts["tsa"] == "TSA de prueba"
+    assert "sello de tiempo válido" in res[0]["summary"] and "TSA no verificada" in res[0]["summary"]
+    res = sign.verify_bytes(data, trust=[tsa_server["root"]])      # CA de la TSA importada como de confianza
+    assert res[0]["timestamp"]["trusted"] and "TSA de confianza" in res[0]["summary"]
+    # sin sello: se indica que la fecha la declara el firmante
+    _p, plain = _signed_sample(tmp_path, sample)
+    r = sign.verify_bytes(plain)[0]
+    assert "timestamp" not in r and "declara el firmante" in r["summary"] and r["cert_not_after"]
+    # TSA inaccesible: error claro, sin archivo a medias
+    with pytest.raises(Exception):
+        sign.sign_bytes(Path(sample).read_bytes(), p12, "pw", tsa_url="http://127.0.0.1:9/tsa")
+    with pytest.raises(ValueError):
+        sign.make_timestamper("ftp://x")
+
+
+def test_expired_or_unusable_certificate_rejected(tmp_path, sample):
+    import datetime as dt
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import NoEncryption, pkcs12
+    from cryptography.x509.oid import NameOID
+    from pdfstudio.core import sign
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nm = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Caducado")])
+    old = dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc)
+
+    def p12(path, before, after, ku):
+        b = (x509.CertificateBuilder().subject_name(nm).issuer_name(nm).public_key(key.public_key())
+             .serial_number(7).not_valid_before(before).not_valid_after(after))
+        if ku:
+            b = b.add_extension(x509.KeyUsage(False, False, True, False, False, False, False, False, False), True)
+        path.write_bytes(pkcs12.serialize_key_and_certificates(b"x", key, b.sign(key, hashes.SHA256()), None,
+                                                               NoEncryption()))
+        return str(path)
+    exp = p12(tmp_path / "exp.p12", old, old + dt.timedelta(days=365), False)
+    with pytest.raises(ValueError, match="caducó"):
+        sign.sign_bytes(Path(sample).read_bytes(), exp, "")
+    now = dt.datetime.now(dt.timezone.utc)
+    enc = p12(tmp_path / "enc.p12", now - dt.timedelta(days=1), now + dt.timedelta(days=9), True)
+    with pytest.raises(ValueError, match="no permite firmar"):
+        sign.check_signing_certificate(enc, "")
+
+
+def test_gui_sign_timestamp_in_worker_and_online_verify(win, sample, tmp_path, tsa_server, monkeypatch):
+    import pdfstudio.ui.dialogs as dlgs
+    from pdfstudio.core import sign
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    p12 = str(tmp_path / "gui.p12")
+    sign.create_self_signed(p12, "Luis GUI", "pw")
+    dw = win.open_path(sample)
+    pump(200)
+    out = str(tmp_path / "firmado-ts.pdf")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (out, ""))
+    d = dlgs.DigitalSignDialog(win.settings, [], dw)
+    d.cert.setText(p12)
+    d.pw.setText("pw")
+    d.ts.setChecked(True)
+    d.tsa.setText(tsa_server["url"])
+    d.mode.setCurrentIndex(0)
+    vals = d.values()
+    d.accept()
+    assert d.result() == QDialog.Accepted and win.settings.value("sign/tsa") == tsa_server["url"]
+    opened = []
+    dw.openRequested.connect(opened.append)
+    task = dw.do_digital_sign(vals)
+    assert "pw" not in " ".join(task.proc.arguments())
+    wait_until(lambda: opened, 30000)
+    r = sign.verify_file(out)[0]
+    assert r["ok"] and r["timestamp"]["valid"]
+    # validación en línea (proceso auxiliar); el informe escapa HTML del PDF
+    win.settings.setValue("sign/online", True)
+    reports = []
+    monkeypatch.setattr(dlgs.SignatureReportDialog, "exec", lambda self: reports.append(self) or 0)
+    w2 = win.open_path(out)
+    pump(200)
+    res = w2.verify_signatures()
+    assert res and res[0]["online"] and res[0]["ok"]
+    rep = dlgs.SignatureReportDialog([dict(res[0], signer="<img src=x>", reason="<b>x</b>")])
+    from PySide6.QtWidgets import QLabel
+    txt = " ".join(l.text() for l in rep.findChildren(QLabel))
+    assert "&lt;img src=x&gt;" in txt and "<b>x</b>" not in txt

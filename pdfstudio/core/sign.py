@@ -70,9 +70,38 @@ def certificate_info(p12: str, password: str) -> dict:
         raise ValueError("No se pudo abrir el certificado: contraseña incorrecta o archivo dañado") from e
     if key is None or cert is None:
         raise ValueError("El archivo PKCS#12 no contiene clave privada y certificado")
+    now = _dt.datetime.now(_dt.timezone.utc)
+    from cryptography import x509 as cx509
+    try:
+        ku = cert.extensions.get_extension_for_class(cx509.KeyUsage).value
+        can_sign = bool(ku.digital_signature or ku.content_commitment)
+    except cx509.ExtensionNotFound:
+        can_sign = True
     return {"subject": cert.subject.rfc4514_string(), "issuer": cert.issuer.rfc4514_string(),
+            "not_before": cert.not_valid_before_utc.isoformat(),
             "not_after": cert.not_valid_after_utc.isoformat(), "self_signed": cert.subject == cert.issuer,
-            "name": _cn(cert.subject)}
+            "name": _cn(cert.subject), "expired": now > cert.not_valid_after_utc,
+            "not_yet_valid": now < cert.not_valid_before_utc, "can_sign": can_sign}
+
+
+def check_signing_certificate(p12: str, password: str) -> dict:
+    """Valida el certificado propio antes de firmar: vigencia y uso de clave."""
+    info = certificate_info(p12, password)
+    if info["expired"]:
+        raise ValueError(f"El certificado caducó el {info['not_after'][:10]}")
+    if info["not_yet_valid"]:
+        raise ValueError(f"El certificado no es válido hasta el {info['not_before'][:10]}")
+    if not info["can_sign"]:
+        raise ValueError("El certificado no permite firmar (uso de clave sin «firma digital»)")
+    return info
+
+
+def make_timestamper(tsa_url: str, timeout: int = 15):
+    """Cliente RFC 3161 por HTTP(S). Solo se envía el resumen (hash) de la firma, no el documento."""
+    from pyhanko.sign.timestamps import HTTPTimeStamper
+    if not tsa_url.lower().startswith(("http://", "https://")):
+        raise ValueError("La dirección del servidor de sellado debe empezar por http:// o https://")
+    return HTTPTimeStamper(tsa_url, timeout=timeout)
 
 
 def export_certificate(p12: str, password: str, out: str) -> str:
@@ -103,8 +132,10 @@ def signature_fields(data: bytes) -> list[dict]:
 
 def sign_bytes(data: bytes, p12: str, password: str, *, field: str | None = None, page: int = 0,
                rect: tuple | None = None, reason: str = "", location: str = "", contact: str = "",
-               visible_text: bool = True, certify: bool = False) -> bytes:
-    """Firma (PAdES B-B, SHA-256) y devuelve el PDF firmado.
+               visible_text: bool = True, certify: bool = False, tsa_url: str = "",
+               timestamper=None) -> bytes:
+    """Firma (PAdES B-B, o B-T con sello de tiempo RFC 3161 si se indica `tsa_url` o
+    `timestamper`; SHA-256) y devuelve el PDF firmado.
 
     field: nombre de un campo de firma existente o nuevo. rect: (x0, y0, x1, y1) en coordenadas
     PyMuPDF (origen arriba-izquierda) de la página `page` para una firma visible; None = invisible
@@ -115,6 +146,9 @@ def sign_bytes(data: bytes, p12: str, password: str, *, field: str | None = None
     from pyhanko.pdf_utils.text import TextBoxStyle
     from pyhanko.sign.fields import MDPPerm
 
+    check_signing_certificate(p12, password)
+    if timestamper is None and tsa_url:
+        timestamper = make_timestamper(tsa_url)
     signer = signers.SimpleSigner.load_pkcs12(p12, passphrase=password.encode() if password else None)
     if signer is None:
         raise ValueError("No se pudo abrir el certificado: contraseña incorrecta o archivo dañado")
@@ -150,9 +184,15 @@ def sign_bytes(data: bytes, p12: str, password: str, *, field: str | None = None
                     ("\nMotivo: " + reason.replace("%", "%%") if reason else "")) if visible_text else " ",
         text_box_style=TextBoxStyle(font_size=8), border_width=1, background=None,
         timestamp_format="%Y-%m-%d %H:%M:%S %Z")
-    pdf_signer = signers.PdfSigner(meta, signer=signer, stamp_style=style, new_field_spec=spec)
+    pdf_signer = signers.PdfSigner(meta, signer=signer, stamp_style=style, new_field_spec=spec,
+                                   timestamper=timestamper)
     out = io.BytesIO()
-    pdf_signer.sign_pdf(w, output=out)
+    try:
+        pdf_signer.sign_pdf(w, output=out)
+    except Exception as e:
+        if timestamper is not None and "timestamp" in type(e).__name__.lower() + str(e).lower():
+            raise ValueError(f"El servidor de sellado de tiempo no respondió correctamente: {e}") from e
+        raise
     return out.getvalue()
 
 
@@ -192,7 +232,7 @@ def system_roots():
     return _SYSTEM_ROOTS
 
 
-def _trust_context(extra_trust: list[str] | None):
+def _trust_context(extra_trust: list[str] | None, online: bool = False):
     from pyhanko.keys import load_cert_from_pemder
     from pyhanko_certvalidator import ValidationContext
     roots = list(system_roots())
@@ -201,7 +241,10 @@ def _trust_context(extra_trust: list[str] | None):
             roots.append(load_cert_from_pemder(p))
         except Exception:
             pass
-    return ValidationContext(trust_roots=roots, allow_fetching=False)
+    # Sin conexión: cadena, vigencia y uso de clave. En línea: además OCSP/CRL ("soft-fail": si el
+    # servidor de revocación no responde no se marca como revocado, pero se indica en el informe).
+    return ValidationContext(trust_roots=roots, allow_fetching=online,
+                             revocation_mode="soft-fail")
 
 
 MODIFICATION_TEXT = {
@@ -213,7 +256,7 @@ MODIFICATION_TEXT = {
 }
 
 
-def verify_bytes(data: bytes, trust: list[str] | None = None) -> list[dict]:
+def verify_bytes(data: bytes, trust: list[str] | None = None, online: bool = False) -> list[dict]:
     """Valida todas las firmas. Devuelve por firma: campo, firmante, fecha, intact (hash correcto),
     valid (firma criptográfica correcta), trusted (cadena de confianza), covers_all, modification,
     summary (texto en español) y ok (íntegra, válida y sin cambios no permitidos)."""
@@ -230,8 +273,25 @@ def verify_bytes(data: bytes, trust: list[str] | None = None) -> list[dict]:
             item["self_signed"] = cert.self_signed in ("yes", "maybe")
             sd = emb.sig_object
             item["reason"] = str(sd.get("/Reason", "")) if "/Reason" in sd else ""
-            st = validate_pdf_signature(emb, _trust_context(trust))
+            st = validate_pdf_signature(emb, _trust_context(trust, online),
+                                        ts_validation_context=_trust_context(trust, online))
             item.update(intact=bool(st.intact), valid=bool(st.valid), trusted=bool(st.trusted))
+            now = _dt.datetime.now(_dt.timezone.utc)
+            item["cert_not_after"] = cert["tbs_certificate"]["validity"]["not_after"].native.isoformat()
+            item["cert_expired"] = cert["tbs_certificate"]["validity"]["not_after"].native < now
+            item["issuer"] = cert.issuer.native.get("common_name") or cert.issuer.human_friendly
+            rev = getattr(st, "revocation_details", None)
+            item["revoked"] = rev is not None
+            if rev is not None:
+                item["revoked_at"] = rev.revocation_date.isoformat()
+            item["online"] = online
+            ts = getattr(st, "timestamp_validity", None)
+            if ts is not None:
+                item["timestamp"] = {"time": ts.timestamp.isoformat(), "intact": bool(ts.intact),
+                                     "valid": bool(ts.valid), "trusted": bool(ts.trusted),
+                                     "tsa": (ts.signing_cert.subject.native.get("common_name")
+                                             if ts.signing_cert is not None else "")}
+                item["time"] = ts.timestamp.isoformat()
             if st.signer_reported_dt:
                 item["time"] = st.signer_reported_dt.isoformat()
             cov = getattr(st, "coverage", None)
@@ -239,7 +299,9 @@ def verify_bytes(data: bytes, trust: list[str] | None = None) -> list[dict]:
             lvl = getattr(st, "modification_level", None)
             item["modification"] = lvl.name if lvl is not None else ("NONE" if item["covers_all"] else "OTHER")
             docmdp = getattr(st, "docmdp_ok", True)
-            item["ok"] = item["intact"] and item["valid"] and docmdp is not False and item["modification"] != "OTHER"
+            item["ok"] = (item["intact"] and item["valid"] and docmdp is not False
+                          and item["modification"] != "OTHER" and not item["revoked"]
+                          and (not item.get("timestamp") or (item["timestamp"]["intact"] and item["timestamp"]["valid"])))
         except Exception as e:
             item["error"] = str(e)
             item["ok"] = False
@@ -253,13 +315,24 @@ def _summary(it):
         return f"No se pudo validar: {it['error']}"
     if not (it["intact"] and it["valid"]):
         return "FIRMA NO VÁLIDA: el documento fue alterado o la firma está dañada"
+    if it.get("revoked"):
+        return f"CERTIFICADO REVOCADO ({it.get('revoked_at', '')[:10]}): la firma no es fiable"
     parts = ["Firma íntegra y criptográficamente válida"]
     parts.append(MODIFICATION_TEXT.get(it["modification"], it["modification"]))
+    ts = it.get("timestamp")
+    if ts:
+        parts.append(("sello de tiempo válido" if ts["intact"] and ts["valid"] else "SELLO DE TIEMPO NO VÁLIDO") +
+                     f" ({ts['time'][:19].replace('T', ' ')}" + (", TSA de confianza)" if ts["trusted"] else
+                                                                 ", TSA no verificada)"))
+    else:
+        parts.append("sin sello de tiempo (la fecha la declara el firmante)")
+    if it.get("cert_expired"):
+        parts.append("el certificado ha caducado" + (" (la firma es anterior, según el sello)" if ts else ""))
     parts.append("certificado de confianza" if it["trusted"] else
                  ("certificado autofirmado (no de confianza)" if it.get("self_signed")
                   else "certificado no verificado contra una autoridad de confianza"))
     return "; ".join(parts)
 
 
-def verify_file(path: str, trust: list[str] | None = None) -> list[dict]:
-    return verify_bytes(Path(path).read_bytes(), trust)
+def verify_file(path: str, trust: list[str] | None = None, online: bool = False) -> list[dict]:
+    return verify_bytes(Path(path).read_bytes(), trust, online)
