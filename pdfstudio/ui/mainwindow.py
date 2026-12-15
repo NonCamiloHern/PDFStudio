@@ -172,10 +172,19 @@ class Reader:
                 self.tts = QTextToSpeech(eng, win)
                 es = [loc for loc in self.tts.availableLocales() if loc.language() == QLocale.Spanish]
                 if es:
+                    es.sort(key=lambda loc: loc.territory() != QLocale.Spain)   # es_ES primero
                     self.tts.setLocale(es[0])
                 self.tts.stateChanged.connect(self._state)
         except Exception:
             self.tts = None
+
+    @staticmethod
+    def page_text(page):
+        """Texto en orden de lectura (columnas y texto vertical sin mezclar), un párrafo por bloque."""
+        from ..core.convert import _block_lines, _ordered_blocks
+        paras = [" ".join(l.strip() for l in _block_lines(b) if l.strip())
+                 for b in _ordered_blocks(page) if b.get("type") == 0]
+        return "\n".join(p for p in paras if p).strip()
 
     def available(self):
         return self.tts is not None or any(Path(p, b).exists() for p in os.environ.get("PATH", "").split(":")
@@ -192,7 +201,7 @@ class Reader:
             return
         doc = self.dw.document
         while self.page < len(doc):
-            text = doc.page(self.page).get_text("text", sort=True).strip()
+            text = self.page_text(doc.page(self.page))
             if text:
                 break
             self.page += 1
@@ -229,6 +238,8 @@ class Reader:
             self.tts.stop()
         if self.proc is not None and self.proc.state() != QProcess.NotRunning:
             self.proc.kill()
+        if getattr(self.win, "speak_btn", None) is not None:
+            self.win.speak_btn.setChecked(False)
         self.win.flash("Lectura detenida")
 
 

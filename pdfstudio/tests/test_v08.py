@@ -543,3 +543,60 @@ def test_batch_dialog_progress_and_cancel(win, tmp_path):
     assert sorted(x.name for x in out2.iterdir()) == sorted(Path(r["out"]).name for r in dlg.results)
     assert any("(cancelado)" in dlg.list.item(i).text() for i in range(10))
     dlg.accept()
+
+
+# ------------------------------------------------------ voz alta (motor real)
+def _speechd():
+    try:
+        from PySide6.QtTextToSpeech import QTextToSpeech
+        return "speechd" in QTextToSpeech.availableEngines()
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _speechd(), reason="sin speech-dispatcher")
+def test_read_aloud_real_engine(win, tmp_path):
+    """Lectura con speech-dispatcher real: cada página pasa por Hablando → Listo, avanza sola,
+    usa voz en español y se detiene al final del documento."""
+    import time
+    from PySide6.QtCore import QLocale
+    from PySide6.QtTextToSpeech import QTextToSpeech
+    d = pymupdf.open()
+    for t in ("Primera página de prueba.", "Segunda y última página."):
+        d.new_page().insert_text((72, 72), t, fontsize=14)
+    f = tmp_path / "voz.pdf"
+    d.save(f)
+    dw = win.open_path(str(f))
+    pump(150)
+    r = win.reader
+    assert r.tts is not None and r.tts.engine() == "speechd"
+    assert r.tts.locale().language() == QLocale.Spanish
+    states, said = [], []
+    r.tts.stateChanged.connect(lambda s: states.append(s))
+    orig = r.tts.say
+    r.tts.say = lambda text: (said.append(text), orig(text))
+    dw.view.go_to(0)
+    t0 = time.time()
+    win.do("speak")
+    assert wait_until(lambda: not r.active, 30000)
+    assert said == ["Primera página de prueba.", "Segunda y última página."]
+    assert states.count(QTextToSpeech.Speaking) >= 2 and states[-1] == QTextToSpeech.Ready
+    assert time.time() - t0 > .8          # se sintetizó audio (no fue instantáneo)
+    assert not win.speak_btn.isChecked()
+
+
+@pytest.mark.skipif(not __import__("shutil").which("espeak-ng"), reason="sin espeak-ng")
+def test_espeak_fallback_produces_audio(tmp_path):
+    """Motor alternativo: espeak-ng genera audio real en español para el texto de la página."""
+    import subprocess, wave
+    from pdfstudio.ui.mainwindow import Reader
+    d = pymupdf.open()
+    p = d.new_page()
+    p.insert_textbox(pymupdf.Rect(50, 60, 290, 400), "Columna izquierda con texto.", fontsize=11)
+    p.insert_textbox(pymupdf.Rect(310, 60, 550, 400), "Columna derecha después.", fontsize=11)
+    text = Reader.page_text(p)
+    assert text.index("izquierda") < text.index("derecha")
+    out = tmp_path / "v.wav"
+    subprocess.run(["espeak-ng", "-v", "es", "-w", str(out), text], check=True, timeout=30)
+    with wave.open(str(out)) as w:
+        assert w.getnframes() / w.getframerate() > 1.0
