@@ -51,7 +51,10 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Sesión prolongada**: 40 ciclos abriendo 4 pestañas con edición, extracción de texto, deshacer y guardado; sin
   crecimiento de descriptores, documentos vivos, widgets ni memoria residente (≈190 MB estable).
 - **Paquetes**: RPM 0.9.1 verificado con `verify.sh` (instala 0.9.0, actualiza a 0.9.1 conservando
-  preferencias y sesión, desinstala); Flatpak 0.9.1 construido y probado en el sandbox (ver abajo).
+  preferencias y sesión, desinstala); Flatpak 0.9.1 (`build/flatpak/pdfstudio-0.9.1.flatpak`) construido y
+  probado dentro del sandbox con `flatpak build`: versión desde una carpeta con señuelo, lote a una carpeta
+  nueva, OCR con el motor de MuPDF y arranque de la interfaz con un documento. La instalación de usuario
+  de 0.9.1 (`packaging/flatpak/verify.sh`) requiere autorización expresa (pendiente si no se concede).
 - **Capturas reales** (Wayland, claro y oscuro): `docs/capturas/` (inicio, documento con inspector, organizador).
 
 ## Correcciones de 0.9.1
