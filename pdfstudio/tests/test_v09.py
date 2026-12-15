@@ -600,3 +600,95 @@ def test_gui_sign_timestamp_in_worker_and_online_verify(win, sample, tmp_path, t
     from PySide6.QtWidgets import QLabel
     txt = " ".join(l.text() for l in rep.findChildren(QLabel))
     assert "&lt;img src=x&gt;" in txt and "<b>x</b>" not in txt
+
+
+# ------------------------------------------- fidelidad Word / Excel
+from pdfstudio.tests import fidelity as F  # noqa: E402
+
+needs_lo = pytest.mark.skipif(not F.LO, reason="requiere LibreOffice")
+
+
+@needs_lo
+def test_word_roundtrip_fidelity(tmp_path):
+    """Word → PDF (LibreOffice) → Word (PDF Studio) → PDF (LibreOffice): mismo texto, misma maqueta."""
+    from pdfstudio.core import convert
+    src = F.lo_convert(F.sample_docx(tmp_path / "orig.docx"), tmp_path)
+    with pymupdf.open(src) as d:
+        convert.export(d, "DOCX", str(tmp_path / "rt.docx"))
+    m = F.metrics(src, F.lo_convert(tmp_path / "rt.docx", tmp_path))
+    assert m["text"] == 1.0 and m["pages"][0] == m["pages"][1], m
+    assert m["dx"] <= 1.5 and m["dy"] <= 1.5 and m["dy90"] <= 3, m      # posiciones (pt)
+    assert m["fonts_b"] == m["fonts_a"], m                                # sin fuentes inventadas
+    assert m["images"][0] == m["images"][1] and m["pixel"] < .02, m
+    from docx import Document
+    w = Document(tmp_path / "rt.docx")
+    texts = {p.text: p for p in w.paragraphs}
+    title = next(p for t, p in texts.items() if t.startswith("Informe anual"))
+    assert title.alignment == 1 and title.runs[0].bold                   # centrado y negrita
+    assert any(p.alignment == 2 for p in w.paragraphs if p.text.startswith("Madrid"))    # derecha
+    assert any(p.alignment == 3 for p in w.paragraphs if "ingresos crecieron" in p.text)  # justificado
+    assert any(r.font.superscript for p in w.paragraphs for r in p.runs if r.text == "2")
+    assert any(r.font.color.rgb is not None and str(r.font.color.rgb) == "C00000"
+               for p in w.paragraphs for r in p.runs)
+    t = w.tables[0]
+    assert [c.text for c in t.rows[0].cells] == ["Concepto", "2025", "2026"] and t.rows[0].cells[0].paragraphs[0].runs[0].bold
+    assert sum(p.paragraph_format.page_break_before is True for p in w.paragraphs) == 1
+
+
+@needs_lo
+def test_excel_roundtrip_fidelity(tmp_path):
+    """Excel → PDF (LibreOffice) → Excel (PDF Studio): mismas columnas, números reales con formato."""
+    from openpyxl import load_workbook
+    from pdfstudio.core import convert
+    src = F.lo_convert(F.sample_xlsx(tmp_path / "hoja.xlsx"), tmp_path)
+    with pymupdf.open(src) as d:
+        convert.export(d, "XLSX", str(tmp_path / "rt.xlsx"))
+    ws = load_workbook(tmp_path / "rt.xlsx").active
+    rows = [r for r in ws.iter_rows(values_only=True)]
+    assert rows[0] == ("Producto", "Unidades", "Precio", "Descuento", "Total")
+    assert rows[1] == ("Lápices", 120, 0.5, 0.1, 54) and rows[4][4] == pytest.approx(271.32)
+    assert all(c.font.b for c in ws[1])
+    assert ws["C2"].number_format == '#,##0.00 "€"' and ws["D2"].number_format == "0%"
+    assert all(ws.column_dimensions[c].width >= 8 for c in "ABCDE")
+    # vuelta a PDF: el texto visible coincide con el original
+    m = F.metrics(src, F.lo_convert(tmp_path / "rt.xlsx", tmp_path))
+    assert m["text"] >= .97, m
+
+
+def test_cell_value_parsing():
+    from pdfstudio.core.convert import cell_value
+    assert cell_value("1.234,56 €") == (1234.56, '#,##0.00 "€"')
+    assert cell_value("$1,234.50") == (1234.5, '"$"#,##0.00')
+    assert cell_value("12,5 %") == (0.125, "0.0%")
+    assert cell_value("-3") == (-3, None)
+    assert cell_value("1.200") == (1200, "#,##0")
+    assert cell_value("2.75") == (2.75, None)
+    assert cell_value("=SUMA(A1)") == ("'=SUMA(A1)", None)          # nunca fórmulas
+    assert cell_value("@cmd") == ("@cmd", None)
+    assert cell_value("Total 2026") == ("Total 2026", None)
+    assert cell_value("") == (None, None)
+
+
+def test_docx_layout_robust_on_varied_pdfs(tmp_path):
+    """Maquetación Word sin errores con columnas, texto girado, página apaisada y listas numeradas."""
+    from docx import Document
+    from pdfstudio.core import convert
+    d = pymupdf.open()
+    p = d.new_page(width=842, height=595)
+    p.insert_htmlbox(pymupdf.Rect(40, 40, 400, 560), "<h2>Columna 1</h2>" + "<p>texto de la primera columna. </p>" * 12)
+    p.insert_htmlbox(pymupdf.Rect(440, 40, 800, 560), "<h2>Columna 2</h2><ol>" + "<li>elemento numerado</li>" * 5 + "</ol>")
+    p.insert_text((820, 500), "Vertical", rotate=90)
+    p2 = d.new_page()
+    p2.insert_text((72, 72), "1.")
+    p2.insert_text((90, 72), "Primer punto")
+    p2.insert_text((72, 90), "2.")
+    p2.insert_text((90, 90), "Segundo punto")
+    out = tmp_path / "v.docx"
+    convert.to_docx(d, str(out))
+    w = Document(out)
+    txt = "\n".join(p.text for p in w.paragraphs)
+    assert "Columna 1" in txt and "Columna 2" in txt and "Vertical" in txt
+    assert "1.\tPrimer punto" in txt and "2.\tSegundo punto" in txt
+    assert abs(w.sections[0].page_width.pt - 842) < 1
+    convert.to_docx(d, str(tmp_path / "f.docx"), mode="flow")         # modo flujo conservado
+    assert "Columna 1" in "\n".join(p.text for p in Document(tmp_path / "f.docx").paragraphs)
