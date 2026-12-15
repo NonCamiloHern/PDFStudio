@@ -65,7 +65,7 @@ class PageView(QAbstractScrollArea):
         self.slots: list[Slot] = []
         self._ys: list[float] = []
         self.content_w = self.content_h = 0
-        self.sel_text = None        # (pno, [words])
+        self.sel_text = None        # {pno: [words]} (puede abarcar varias páginas)
         self.sel_obj = None         # dict(kind, pno, xref, rect)
         self.hits = {}              # pno -> [Rect]
         self.current_hit = None
@@ -392,12 +392,12 @@ class PageView(QAbstractScrollArea):
             q.setBrush(QColor(255, 140, 0, 140) if cur else QColor(255, 214, 0, 110))
             q.drawRect(self.rect_to_view(i, hr))
         # Selección de texto
-        if self.sel_text and self.sel_text[0] == i:
+        if self.sel_text and self.sel_text.get(i):
             q.setPen(Qt.NoPen)
             sel = QColor(c["accent"])
             sel.setAlpha(70)
             q.setBrush(sel)
-            for lr in ops.line_rects(self.sel_text[1]):
+            for lr in ops.line_rects(self.sel_text[i]):
                 q.drawRect(self.rect_to_view(i, lr))
         # Objeto seleccionado
         d = self._drag
@@ -497,7 +497,14 @@ class PageView(QAbstractScrollArea):
     def selected_text(self):
         if not self.sel_text:
             return ""
-        words = self.sel_text[1]
+        return "\n".join(self._words_text(self.sel_text[p]) for p in sorted(self.sel_text) if self.sel_text[p])
+
+    def selection_rects(self):
+        """{pno: [rects de línea]} de la selección de texto."""
+        return {p: ops.line_rects(w) for p, w in sorted((self.sel_text or {}).items()) if w}
+
+    @staticmethod
+    def _words_text(words):
         out, last = [], None
         for w in words:
             key = (w[5], w[6]) if len(w) > 6 else None
@@ -511,9 +518,44 @@ class PageView(QAbstractScrollArea):
 
     def select_all_page(self):
         w = self.document.words(self.current)
-        self.sel_text = (self.current, list(w)) if w else None
+        self.sel_text = {self.current: list(w)} if w else None
         self.selectionChanged.emit()
         self.viewport().update()
+
+    def _page_near(self, pos):
+        """Página bajo el cursor o, entre páginas/fuera, la más cercana en vertical."""
+        pno, pt = self.from_view(pos)
+        if pno is not None:
+            return pno, pt
+        cy = pos.y() + self.verticalScrollBar().value()
+        best, bd = None, 1e18
+        for i in self.visible_pages():
+            s = self.slots[i]
+            if not s:
+                continue
+            dd = 0 if s.y <= cy <= s.y + s.h else min(abs(cy - s.y), abs(cy - s.y - s.h))
+            if dd < bd:
+                best, bd = i, dd
+        if best is None:
+            return None, None
+        return self.from_view(pos, best, clamp=True)
+
+    def _range_selection(self, p0, i0, p1, i1):
+        """Selección continua desde la palabra i0 de p0 hasta i1 de p1 (en
+        cualquier sentido), con todas las palabras de las páginas intermedias."""
+        if i1 is None:
+            return {p0: [self.document.words(p0)[i0]]}
+        if (p1, i1) < (p0, i0):
+            p0, i0, p1, i1 = p1, i1, p0, i0
+        if p0 == p1:
+            return {p0: list(self.document.words(p0)[i0:i1 + 1])}
+        sel = {p0: list(self.document.words(p0)[i0:])}
+        for p in range(p0 + 1, p1):
+            w = self.document.words(p)
+            if w:
+                sel[p] = list(w)
+        sel[p1] = list(self.document.words(p1)[:i1 + 1])
+        return sel
 
     def _word_index(self, pno, pt, strict=False):
         words = self.document.words(pno)
@@ -701,10 +743,11 @@ class PageView(QAbstractScrollArea):
                 d["i0"] = self._word_index(d["pno"], pt, strict=True)
                 if d["i0"] is None:
                     return
-            i1 = self._word_index(d["pno"], pt)
-            words = self.document.words(d["pno"])
-            a, b = sorted((d["i0"], i1))
-            self.sel_text = (d["pno"], list(words[a:b + 1]))
+            p1, pt1 = self._page_near(pos)
+            if p1 is None or p1 == d["pno"] or not self.document.words(p1):
+                p1, pt1 = d["pno"], pt
+            i1 = self._word_index(p1, pt1)
+            self.sel_text = self._range_selection(d["pno"], d["i0"], p1, i1)
         elif k == "ink":
             if abs(pt - d["pts"][-1]) * self.zoom >= 1.5:
                 d["pts"].append(pt)
@@ -757,10 +800,11 @@ class PageView(QAbstractScrollArea):
             return
         if k == "text":
             if self.tool in MARKUP and self.sel_text:
-                words = self.sel_text[1]
+                by_page = self.selection_rects()
                 tool = self.tool
+                first = min(by_page)
                 self.sel_text = None
-                self._emit_placed(tool, pno, {"rects": ops.line_rects(words), "words": words})
+                self._emit_placed(tool, first, {"rects": by_page[first], "by_page": by_page})
             else:
                 self.selectionChanged.emit()
         elif k == "markup-area":
@@ -817,7 +861,7 @@ class PageView(QAbstractScrollArea):
                 if page_has is not None:
                     # Seleccionar palabra; con la herramienta Editar se abre el editor.
                     w = self.document.words(pno)[page_has]
-                    self.sel_text = (pno, [w])
+                    self.sel_text = {pno: [w]}
                     self.selectionChanged.emit()
                     self.viewport().update()
 

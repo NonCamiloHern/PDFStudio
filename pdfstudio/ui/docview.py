@@ -212,18 +212,22 @@ class DocumentWidget(QWidget):
         st = self.style_for(tool) or {}
         col, op, w = st.get("color"), st.get("opacity", 1), st.get("width", 1)
         if tool in ("highlight", "underline", "strike", "squiggly"):
+            per = data.get("by_page") or {pno: data["rects"]}
             self.run_edit({"highlight": "Resaltar", "underline": "Subrayar", "strike": "Tachar",
                            "squiggly": "Ondulado"}[tool],
-                          lambda d: ops.add_text_markup(d[pno], tool, data["rects"], col, op), [pno])
+                          lambda d: [ops.add_text_markup(d[p], tool, rs, col, op) for p, rs in per.items()],
+                          list(per))
         elif tool == "area":
             r = data.get("rect") or (data.get("rects") or [None])[0]
             if r is None:
                 return
             self.run_edit("Resaltar área", lambda d: ops.add_shape(d[pno], "area", r.tl, r.br, col, opacity=.35), [pno])
         elif tool in ("redact", "redact-text"):
-            rects = data.get("rects") or ([data["rect"]] if data.get("rect") else [])
-            if rects:
-                self.run_edit("Marcar redacción", lambda d: [ops.mark_redaction(d[pno], r) for r in rects], [pno])
+            per = data.get("by_page") or {pno: data.get("rects") or ([data["rect"]] if data.get("rect") else [])}
+            per = {p: rs for p, rs in per.items() if rs}
+            if per:
+                self.run_edit("Marcar redacción",
+                              lambda d: [ops.mark_redaction(d[p], r) for p, rs in per.items() for r in rs], list(per))
                 self.message.emit("Área marcada. Usa «Aplicar redacción» para eliminar el contenido definitivamente.")
         elif tool == "ink":
             self.run_edit("Dibujo", lambda d: ops.add_ink(d[pno], data["paths"], col, w, op), [pno])
@@ -601,14 +605,14 @@ class DocumentWidget(QWidget):
     def markup_selection(self, kind):
         if not self.view.sel_text:
             return False
-        pno, words = self.view.sel_text
+        per = self.view.selection_rects()
         st = self.style_for(kind)
-        rects = ops.line_rects(words)
         if kind == "redact":
-            self.run_edit("Marcar redacción", lambda d: [ops.mark_redaction(d[pno], r) for r in rects], [pno])
+            self.run_edit("Marcar redacción",
+                          lambda d: [ops.mark_redaction(d[p], r) for p, rs in per.items() for r in rs], list(per))
         else:
-            self.run_edit("Marcar texto", lambda d: ops.add_text_markup(d[pno], kind, rects, st["color"],
-                                                                        st["opacity"]), [pno])
+            self.run_edit("Marcar texto", lambda d: [ops.add_text_markup(d[p], kind, rs, st["color"], st["opacity"])
+                                                     for p, rs in per.items()], list(per))
         self.view.sel_text = None
         self.view.viewport().update()
         return True

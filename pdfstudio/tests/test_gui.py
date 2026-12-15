@@ -418,3 +418,51 @@ def test_multiple_docs_and_async_export(win, sample, tmp_path):
     assert done and os.path.exists(out)
     win.close_tab(1)
     assert win.doc_tabs.count() == 1
+
+
+def test_cross_page_selection(win, sample):
+    dw = win.open_path(sample)
+    pump(200)
+    v = dw.view
+    vpw = v.viewport()
+    v.set_zoom(0.35)
+    v.go_to(1)
+    pump(150)
+    # de «párrafo» (página 2) a «título» (página 3), y en sentido inverso
+    a, b = vp(dw, 1, 160, 108), vp(dw, 2, 168, 66)
+    assert vpw.rect().contains(a) and vpw.rect().contains(b)
+    win.set_tool("select")
+    drag(vpw, a, b, steps=10)
+    assert sorted(v.sel_text) == [1, 2]
+    t = v.selected_text()
+    assert "original." in t and "Página 3" in t and "Página 2" not in t
+    drag(vpw, b, a, steps=10)
+    assert sorted(v.sel_text) == [1, 2] and v.selected_text() == t
+    # desde la página 1 hasta la 3: la página intermedia entera
+    v.set_zoom(0.25)
+    v.go_to(0)
+    pump(150)
+    a0 = vp(dw, 0, 80, 66)
+    b2 = vp(dw, 2, 300, 66)
+    if vpw.rect().contains(b2):
+        drag(vpw, a0, b2, steps=12)
+        assert sorted(v.sel_text) == [0, 1, 2]
+        assert len(v.sel_text[1]) == len(dw.document.words(1))
+    # resaltar la selección multipágina: una sola operación deshacible
+    v.sel_text = v._range_selection(1, 5, 2, 2)
+    assert dw.markup_selection("highlight")
+    assert "Highlight" in types(dw, 1) and "Highlight" in types(dw, 2)
+    win.undo()
+    pump()
+    assert "Highlight" not in types(dw, 1) and "Highlight" not in types(dw, 2)
+    # con la herramienta Resaltar arrastrando entre páginas
+    v.set_zoom(0.35)
+    v.go_to(1)
+    pump(150)
+    win.set_tool("highlight")
+    drag(vpw, vp(dw, 1, 160, 108), vp(dw, 2, 168, 66), steps=10)
+    pump(100)
+    assert "Highlight" in types(dw, 1) and "Highlight" in types(dw, 2)
+    win.undo()
+    pump()
+    assert not types(dw, 1) and not types(dw, 2)
