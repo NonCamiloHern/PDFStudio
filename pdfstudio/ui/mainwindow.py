@@ -523,7 +523,7 @@ class MainWindow(QMainWindow):
         add(QKeySequence("Escape"), self.escape)
         add(QKeySequence("Ctrl+H"), lambda: self.set_tool("hand"))
         add(QKeySequence("Ctrl+E"), lambda: self.set_tool("edit"))
-        add(QKeySequence.Replace, lambda: self.do("replace"))
+        add(QKeySequence("Ctrl+R"), lambda: self.do("replace"))
 
     # ================================================================= tema
     def apply_theme(self):
@@ -1170,13 +1170,19 @@ class MainWindow(QMainWindow):
             pages = [dw.view.current]
         else:
             pages = list(range(n))
+        if self.render_to_printer(printer, dw, pages):
+            self.flash("Documento enviado a la impresora")
+
+    def render_to_printer(self, printer, dw, pages):
+        from PySide6.QtCore import QRect as _R
         from PySide6.QtWidgets import QProgressDialog
         prog = QProgressDialog("Imprimiendo…", "Cancelar", 0, len(pages), self)
         prog.setMinimumDuration(300)
         q = QPainter()
         if not q.begin(printer):
+            prog.close()
             QMessageBox.warning(self, APP_NAME, "No se pudo iniciar la impresión")
-            return
+            return False
         dpi = min(printer.resolution(), 300)
         try:
             for k, pno in enumerate(pages):
@@ -1185,19 +1191,17 @@ class MainWindow(QMainWindow):
                 if k:
                     printer.newPage()
                 page = dw.document.page(pno)
-                pix = page.get_pixmap(dpi=dpi, alpha=False, annots=dw.rm.show_annots)
-                img = pix_to_qimage(pix)
+                img = pix_to_qimage(page.get_pixmap(dpi=dpi, alpha=False, annots=dw.rm.show_annots))
                 r = q.viewport()
                 sc = min(r.width() / img.width(), r.height() / img.height())
                 w, h = int(img.width() * sc), int(img.height() * sc)
-                from PySide6.QtCore import QRect as _R
                 q.drawImage(_R((r.width() - w) // 2, (r.height() - h) // 2, w, h), img)
                 prog.setValue(k + 1)
                 QApplication.processEvents()
         finally:
             q.end()
             prog.close()
-        self.flash("Documento enviado a la impresora")
+        return True
 
     # ======================================================== inicio: tools
     def home_tool(self, name):

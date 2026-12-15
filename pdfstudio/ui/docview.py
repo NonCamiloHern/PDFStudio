@@ -216,7 +216,9 @@ class DocumentWidget(QWidget):
                            "squiggly": "Ondulado"}[tool],
                           lambda d: ops.add_text_markup(d[pno], tool, data["rects"], col, op), [pno])
         elif tool == "area":
-            r = data["rects"][0]
+            r = data.get("rect") or (data.get("rects") or [None])[0]
+            if r is None:
+                return
             self.run_edit("Resaltar área", lambda d: ops.add_shape(d[pno], "area", r.tl, r.br, col, opacity=.35), [pno])
         elif tool in ("redact", "redact-text"):
             rects = data.get("rects") or ([data["rect"]] if data.get("rect") else [])

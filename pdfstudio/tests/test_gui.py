@@ -45,6 +45,14 @@ def pump(ms=60):
     QTest.qWait(ms)
 
 
+def wait_until(cond, ms):
+    import time
+    end = time.time() + ms / 1000
+    while not cond() and time.time() < end:
+        QTest.qWait(20)
+    return cond()
+
+
 def vp(dw, pno, x, y):
     return dw.view.to_view(pno, pymupdf.Point(x, y)).toPoint()
 
@@ -292,3 +300,121 @@ def test_large_document_fast(win, tmp_path):
     dw.run_edit("n", lambda dd: ops.add_note(dd[1200], (50, 50), "x"), [1200])
     dw.undo()
     assert time.time() - t < 1
+
+
+def test_viewer_tools_misc(win, sample, tmp_path, monkeypatch):
+    dw = win.open_path(sample)
+    pump(200)
+    v = dw.view
+    vpw = v.viewport()
+    v.set_zoom(1.0)
+    v.go_to(0)
+    pump()
+    # Subrayar / tachar / flecha / rectángulo / área
+    for tool in ("underline", "strike"):
+        win.set_tool(tool)
+        drag(vpw, vp(dw, 0, 75, 108), vp(dw, 0, 200, 108))
+    win.set_tool("arrow")
+    drag(vpw, vp(dw, 0, 100, 350), vp(dw, 0, 200, 380))
+    win.set_tool("rect")
+    drag(vpw, vp(dw, 0, 300, 350), vp(dw, 0, 380, 390))
+    win.set_tool("area")
+    drag(vpw, vp(dw, 0, 300, 320), vp(dw, 0, 380, 340))
+    t = types(dw)
+    assert {"Underline", "StrikeOut", "Line", "Square"} <= set(t) and t.count("Square") == 2
+    # Sello predefinido
+    dw.stamp_index = 4
+    win.set_tool("stamp")
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 100, 420))
+    pump(100)
+    assert "Stamp" in types(dw)
+    # Enlace interno a la página 3 y seguirlo
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("3", True))
+    win.set_tool("link")
+    drag(vpw, vp(dw, 0, 72, 55), vp(dw, 0, 200, 75))
+    pump(100)
+    links = dw.document.page(0).get_links()
+    assert links and links[0]["page"] == 2
+    win.set_tool("select")
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 100, 65))
+    pump(150)
+    assert v.current == 2
+    # Captura al portapapeles
+    v.go_to(0)
+    pump()
+    win.set_tool("snapshot")
+    drag(vpw, vp(dw, 0, 60, 50), vp(dw, 0, 300, 150))
+    pump(100)
+    img = QApplication.clipboard().image()
+    assert not img.isNull() and img.width() > 300
+    # Búsqueda
+    dw.show_side(3)
+    dw.search.focus("párrafo")
+    dw.search.start()
+    wait_until(lambda: not dw.search._timer.isActive(), 3000)
+    assert len(dw.search.results) == 10
+    dw.search.step(1)
+    assert v.current_hit is not None
+    # Presentación
+    win.do("present")
+    pump(200)
+    pw = win._present
+    assert pw.isVisible() and pw._img is not None
+    QTest.keyClick(pw, Qt.Key_Right)
+    assert pw.page == 1
+    QTest.keyClick(pw, Qt.Key_Escape)
+    pump()
+    assert not pw.isVisible() and v.current == 1
+    # Desplazamiento automático
+    v.go_to(0)
+    pump()
+    y0 = v.verticalScrollBar().value()
+    v.toggle_autoscroll(True)
+    pump(300)
+    v.toggle_autoscroll(False)
+    assert v.verticalScrollBar().value() > y0
+    # Doble página y modo no continuo
+    v.set_spread(True)
+    pump()
+    assert v.slots[0].y == v.slots[1].y
+    v.set_continuous(False)
+    v.go_to(3)
+    pump()
+    assert v.current == 3 and v.slots[0] is None
+
+
+def test_print_to_pdf(win, sample, tmp_path):
+    from PySide6.QtPrintSupport import QPrinter
+    dw = win.open_path(sample)
+    pump(100)
+    out = tmp_path / "impreso.pdf"
+    pr = QPrinter(QPrinter.HighResolution)
+    pr.setOutputFormat(QPrinter.PdfFormat)
+    pr.setOutputFileName(str(out))
+    pr.setResolution(150)
+    assert win.render_to_printer(pr, dw, [0, 1, 2])
+    with pymupdf.open(out) as d:
+        assert len(d) == 3
+
+
+def test_multiple_docs_and_async_export(win, sample, tmp_path):
+    d2 = tmp_path / "otro.pdf"
+    with pymupdf.open() as o:
+        o.new_page().insert_text((50, 50), "Segundo")
+        o.save(d2)
+    a = win.open_path(sample)
+    b = win.open_path(str(d2))
+    pump(100)
+    assert win.doc_tabs.count() == 2 and win.dw is b
+    win.doc_tabs.setCurrentIndex(0)
+    pump()
+    assert win.dw is a
+    assert win.open_path(sample) is a and win.doc_tabs.count() == 2   # no duplica
+    done = []
+    out = str(tmp_path / "exportado.docx")
+    win._run_task({"kind": "op", "op": "export:DOCX", "src": sample, "out": out, "options": {}}, "Exportar",
+                  lambda r: done.append(r))
+    wait_until(lambda: bool(done), 20000)
+    assert done and os.path.exists(out)
+    win.close_tab(1)
+    assert win.doc_tabs.count() == 1

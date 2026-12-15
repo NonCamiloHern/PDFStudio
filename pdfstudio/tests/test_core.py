@@ -270,3 +270,28 @@ def test_replace_text(sample):
     assert "texto de prueba" in d.page(3).get_text() and "párrafo" not in d.page(3).get_text()
     d.undo()
     assert "párrafo" in d.page(3).get_text()
+
+
+def test_paragraph_segmentation_and_justify_roundtrip(tmp_path):
+    d0 = pymupdf.open()
+    p = d0.new_page()
+    p.insert_text((72, 80), "Título en negrita", fontname="hebo", fontsize=12)
+    body = ("Párrafo justificado de prueba con bastante texto para ocupar varias líneas completas y comprobar que "
+            "la edición conserva la justificación, el interlineado y la posición exacta de cada línea base. ") * 2
+    p.insert_textbox(R(72, 86, 400, 300), body, fontname="helv", fontsize=10, align=3)
+    f = tmp_path / "par.pdf"
+    d0.save(f)
+    d = Document(str(f))
+    pg = d.page(0)
+    head = textedit.block_at(pg, (80, 76))
+    par = textedit.block_at(pg, (200, 110))
+    assert textedit.block_text(head).strip() == "Título en negrita"
+    assert len(par["lines"]) > 3 and textedit.block_style(par)["align"] == 3
+    base = [ln["spans"][0]["origin"][1] for ln in par["lines"]]
+    ends = [ln["bbox"][2] for ln in par["lines"][:-1]]
+    d.edit("e", lambda doc: textedit.replace_block(doc, doc[0], par, textedit.block_text(par)), [0])
+    pg = d.page(0)
+    np_ = textedit.block_at(pg, (200, 110))
+    assert [round(ln["spans"][0]["origin"][1], 1) for ln in np_["lines"]] == [round(b, 1) for b in base]
+    assert all(abs(a - b) < 1.5 for a, b in zip(ends, [ln["bbox"][2] for ln in np_["lines"][:-1]]))
+    assert "Título en negrita" in pg.get_text()

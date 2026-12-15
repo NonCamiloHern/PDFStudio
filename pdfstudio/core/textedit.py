@@ -124,20 +124,64 @@ def text_blocks(page):
     return [b for b in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"] if b.get("type") == 0]
 
 
+def _line_style(line):
+    sp = max(line["spans"], key=lambda x: len(x["text"].strip()))
+    bold, italic = font_style(sp["font"], sp["flags"])
+    return clean_font_name(sp["font"]), round(sp["size"], 1), bold, italic
+
+
+def paragraphs(block):
+    """Divide un bloque de MuPDF en párrafos: hueco vertical mayor que el
+    interlineado habitual, cambio de estilo (p. ej. un título en negrita) o
+    cambio de columna."""
+    lines = [ln for ln in block.get("lines", []) if ln["spans"] and "".join(s["text"] for s in ln["spans"]).strip()]
+    if not lines:
+        return []
+    gaps = [lines[i + 1]["bbox"][1] - lines[i]["bbox"][3] for i in range(len(lines) - 1)]
+    pos = sorted(g for g in gaps if g > -2)
+    normal = pos[len(pos) // 4] if pos else 0
+    groups = [[lines[0]]]
+    for i in range(1, len(lines)):
+        prev, cur = lines[i - 1], lines[i]
+        size = _line_style(prev)[1]
+        gap = cur["bbox"][1] - prev["bbox"][3]
+        same_row = abs(cur["bbox"][1] - prev["bbox"][1]) < size * .3
+        new_par = (gap > max(normal + size * .35, size * .45)
+                   or _line_style(cur)[:3] != _line_style(prev)[:3] and not same_row
+                   or cur["bbox"][1] < prev["bbox"][1] - size  # columna nueva
+                   or cur["bbox"][0] > prev["bbox"][2] or cur["bbox"][2] < prev["bbox"][0])
+        if new_par:
+            groups.append([cur])
+        else:
+            groups[-1].append(cur)
+    out = []
+    for g in groups:
+        r = Rect(g[0]["bbox"])
+        for ln in g[1:]:
+            r |= Rect(ln["bbox"])
+        out.append({"type": 0, "bbox": tuple(r), "lines": g})
+    return out
+
+
+def page_paragraphs(page):
+    """Párrafos de toda la página: se segmentan las líneas de bloques
+    consecutivos juntas, de modo que un párrafo partido en varios bloques
+    (p. ej. tras una edición) se reconoce como uno solo."""
+    lines = [ln for b in text_blocks(page) for ln in b["lines"]]
+    return paragraphs({"lines": lines})
+
+
 def block_at(page, pt):
+    """Párrafo bajo el punto (como bloque con 'bbox' y 'lines')."""
     pt = Point(pt)
-    for b in text_blocks(page):
-        if pt in Rect(b["bbox"]):
-            return b
-    # tolerancia: el bloque más cercano a menos de 4 pt
     best, dist = None, 4.0
-    for b in text_blocks(page):
-        r = Rect(b["bbox"])
+    for par in page_paragraphs(page):
+        r = Rect(par["bbox"])
         dx = max(r.x0 - pt.x, 0, pt.x - r.x1)
         dy = max(r.y0 - pt.y, 0, pt.y - r.y1)
         d = (dx * dx + dy * dy) ** .5
-        if d < dist:
-            best, dist = b, d
+        if d < dist or (d == 0 and best is not None and r.get_area() < Rect(best["bbox"]).get_area()):
+            best, dist = par, d
     return best
 
 
@@ -196,8 +240,10 @@ def _guess_align(block):
     b = Rect(block["bbox"])
     lefts = [ln["bbox"][0] - b.x0 for ln in lines]
     rights = [b.x1 - ln["bbox"][2] for ln in lines]
-    if max(lefts) < 2 and max(rights[:-1] or [0]) < 2:
+    if max(lefts) < 2 and max(rights[:-1] or [0]) < 3 and len(lines) > 2:
         return 3  # justificado
+    if max(lefts) < 2 and len(lines) == 2 and rights[0] < 3:
+        return 3
     if max(lefts) < 2:
         return 0
     if max(rights) < 2:
@@ -234,11 +280,13 @@ def replace_block(doc, page, block, new_text: str):
         tw.append(st["origin"], new_text, font=choice.font, fontsize=size)
     else:
         # Rectángulo con el ancho original y alto disponible hasta el pie de página.
-        top = st["origin"].y - size * choice.font.ascender if choice.font.ascender else bbox.y0
-        rect = Rect(bbox.x0, min(top, bbox.y0), max(bbox.x1, bbox.x0 + size * 4), page.rect.height - 5)
+        # pos = línea base de la primera línea: conserva posición vertical exacta
+        # y la sangría de primera línea; el resto de líneas empieza en bbox.x0.
+        # fill_textbox deja 2 pt de margen izquierdo en las líneas de continuación.
+        rect = Rect(bbox.x0 - 2, bbox.y0 - size, max(bbox.x1, bbox.x0 + size * 4), page.rect.height - 5)
         lh = st["lineheight"] or 1.2
-        rest = tw.fill_textbox(rect, new_text, font=choice.font, fontsize=size, lineheight=lh,
-                               align=st["align"] if st["align"] != 3 else 3, warn=False)
+        rest = tw.fill_textbox(rect, new_text, pos=st["origin"], font=choice.font, fontsize=size, lineheight=lh,
+                               align=st["align"], warn=False)
         if rest:
             raise ValueError("El texto no cabe en la página")
     tw.write_text(page, color=st["color"])

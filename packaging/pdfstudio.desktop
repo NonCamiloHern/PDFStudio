@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Studio
+GenericName=Editor de PDF
+Comment=Ver, anotar, editar, firmar y convertir PDF
+Exec=pdfstudio %F
+Icon=pdfstudio
+Terminal=false
+Categories=Office;Viewer;Graphics;
+MimeType=application/pdf;
+Keywords=pdf;editor;anotar;firmar;ocr;convertir;
+StartupWMClass=pdfstudio
