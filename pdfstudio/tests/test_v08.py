@@ -419,3 +419,56 @@ def test_pptx_no_overlaps_rendered(tmp_path):
     # el encabezado centrado sigue centrado
     head = [r for r, t in lines if t.startswith("Capítulo")][0]
     assert abs((head.x0 + head.x1) / 2 - rp.rect.width / 2) < 4
+
+
+# ------------------------------------------------------------ comparación
+def _versions(tmp_path):
+    def make(text2, img_color, extra_page=False):
+        d = pymupdf.open()
+        p = d.new_page()
+        p.insert_text((72, 80), "Informe trimestral de resultados", fontsize=16)
+        p.insert_textbox(pymupdf.Rect(72, 100, 520, 200), "Las ventas crecieron un " + text2 +
+                         " respecto al trimestre anterior en todas las regiones.", fontsize=11)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), 0)
+        pix.set_rect(pix.irect, img_color)
+        p.insert_image(pymupdf.Rect(72, 300, 192, 420), pixmap=pix)
+        q = d.new_page()
+        q.insert_text((72, 80), "Conclusiones generales del periodo", fontsize=12)
+        if extra_page:
+            d.new_page().insert_text((72, 80), "Anexo con datos adicionales", fontsize=12)
+        return d
+    a, b = tmp_path / "v1.pdf", tmp_path / "v2.pdf"
+    make("12 %", (200, 30, 30)).save(a)
+    make("15 %", (30, 30, 200), extra_page=True).save(b)
+    return str(a), str(b)
+
+
+def test_compare_core(tmp_path):
+    from pdfstudio.core import compare
+    a, b = _versions(tmp_path)
+    res = compare.compare(a, b)
+    ops_ = {(c["op"], c["old"], c["new"]) for c in res["text"]}
+    assert ("replace", "12", "15") in ops_
+    assert any(c["op"] == "insert" and "Anexo" in c["new"] for c in res["text"])
+    assert 0.7 < res["similarity"] < 1
+    vis = res["visual"].get(0, [])
+    assert any(r.intersects(pymupdf.Rect(72, 300, 192, 420)) for r in vis)   # imagen cambiada
+    assert not any(r.intersects(pymupdf.Rect(72, 60, 400, 85)) for r in vis)  # título igual
+    same = compare.compare(a, a)
+    assert same["text"] == [] and same["visual"] == {} and same["similarity"] == 1
+    out = str(tmp_path / "informe.pdf")
+    r = compare.report(a, b, out, res=res)
+    with pymupdf.open(out) as d:
+        assert len(d) == 4 and "Similitud" in d[0].get_text() and "Anexo" in d[3].get_text()
+        assert d[1].rect.width > 1100
+
+
+def test_compare_gui(win, tmp_path):
+    a, b = _versions(tmp_path)
+    dw = win.open_path(a)
+    pump(200)
+    win.compare(dw, b)
+    assert wait_until(lambda: win.docs.count() == 2, 20000)
+    ndw = win.dw
+    assert ndw.compare_result["changes"] >= 2 and ndw.document.name.startswith("Comparación")
+    assert "Similitud" in ndw.document.page(0).get_text()

@@ -104,7 +104,7 @@ class Document:
 
     @property
     def name(self):
-        return Path(self.path).name if self.path else "Sin título.pdf"
+        return Path(self.path).name if self.path else getattr(self, "untitled", "Sin título.pdf")
 
     @property
     def dirty(self) -> bool:

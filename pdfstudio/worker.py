@@ -37,6 +37,10 @@ def main(argv=None):
                                     progress=lambda a, b: say("PROGRESS", a, b, '""'),
                                     skip_text=job.get("skip_text", True), regions=job.get("regions"))
             results = {str(k): v for k, v in words.items()}
+        elif kind == "compare":
+            from pdfstudio.core import compare
+            results = compare.report(job["a"], job["b"], job["out"],
+                                     progress=lambda a, b: say("PROGRESS", a, b, '""'))
         elif kind == "op":
             results = tools.run_op(job["op"], job["src"], job["out"], job.get("options", {}),
                                    progress=lambda a, b: say("PROGRESS", a, b, '""'))

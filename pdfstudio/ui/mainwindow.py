@@ -3,6 +3,7 @@ herramientas centrada por categorías, área de documento y barra inferior."""
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import pymupdf
@@ -78,7 +79,7 @@ def ribbon_spec():
                       ("scrub", "Borrar metadatos", "metadata", A), ("flatten", "Aplanar", "flatten", A)]),
         ("Herramientas", [("ocr", "OCR", "ocr", A), ("ocr-region", "OCR de área", "ocr-area", T),
                           ("compress", "Comprimir", "compress", A),
-                          ("batch", "Lotes", "batch", A), "|", ("speak", "Leer en voz alta", "speak", A),
+                          ("batch", "Lotes", "batch", A), ("compare", "Comparar", "compare", A), "|", ("speak", "Leer en voz alta", "speak", A),
                           ("autoscroll", "Desplazamiento", "autoscroll", A),
                           ("present", "Presentación", "present", A), "|",
                           ("properties", "Propiedades", "info", A)]),
@@ -1052,6 +1053,8 @@ class MainWindow(QMainWindow):
             self.encrypt(dw)
         elif a == "decrypt":
             self.decrypt(dw)
+        elif a == "compare":
+            self.compare(dw)
         elif a == "inspector":
             on = dw.toggle_inspector()
             self.flash("Inspector de propiedades visible (Ctrl+Mayús+I)" if on else "Inspector oculto")
@@ -1212,6 +1215,37 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Lotes", msg)
         self._run_task({"kind": "batch", "files": files, "op": op, "folder": folder, "options": opts},
                        "Procesamiento por lotes", done)
+
+    def compare(self, dw, other=None):
+        """Compara el documento actual (original) con otra versión y abre el informe."""
+        if other is None:
+            other, _ = QFileDialog.getOpenFileName(self, "Comparar con la versión revisada",
+                                                   str(Path(dw.document.path or Path.home()).parent), "PDF (*.pdf)")
+            if not other:
+                return None
+        src, tmp = dw.temp_copy()
+        fd, out = tempfile.mkstemp(prefix="pdfstudio-cmp-", suffix=".pdf")
+        os.close(fd)
+
+        def done(r):
+            try:
+                doc = Document(data=Path(out).read_bytes())
+            finally:
+                os.unlink(out)
+            doc.untitled = f"Comparación — {Path(dw.document.name).stem} vs {Path(other).stem}.pdf"
+            ndw = self._add_doc(doc)
+            ndw.compare_result = r
+            self.doc_tabs.setTabText(self.doc_tabs.currentIndex(), ndw.title)
+            self.flash(f"Similitud del texto {r['similarity'] * 100:.1f} % · {r['changes']} cambios de texto · "
+                       f"{r['visual']} diferencias visuales", 8000)
+
+        def fail_cleanup():
+            if os.path.exists(out):
+                os.unlink(out)
+        task = self._run_task({"kind": "compare", "a": src, "b": other, "out": out}, "Comparar documentos", done,
+                              cleanup=tmp)
+        task.failed.connect(lambda *_: fail_cleanup())
+        return task
 
     def properties(self, dw):
         d = dw.document.doc
