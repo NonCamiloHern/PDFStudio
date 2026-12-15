@@ -35,7 +35,7 @@ def main(argv=None):
             words = tools.ocr_pages(job["src"], job.get("pages"), job.get("language", "spa+eng"),
                                     int(job.get("dpi", 200)),
                                     progress=lambda a, b: say("PROGRESS", a, b, '""'),
-                                    skip_text=job.get("skip_text", True))
+                                    skip_text=job.get("skip_text", True), regions=job.get("regions"))
             results = {str(k): v for k, v in words.items()}
         elif kind == "op":
             results = tools.run_op(job["op"], job["src"], job["out"], job.get("options", {}),

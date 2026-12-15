@@ -295,6 +295,10 @@ class DocumentWidget(QWidget):
                     p.draw_line(pt + (-5, -5), pt + (5, 5), color=col, width=1.6)
                     p.draw_line(pt + (-5, 5), pt + (5, -5), color=col, width=1.6)
             self.run_edit("Marca", mark, [pno])
+        elif tool == "ocr-region":
+            if data.get("rect"):
+                r = Rect(data["rect"])
+                QTimer.singleShot(0, lambda: self.ocr(regions={pno: [r]}, ask=False))
         elif tool == "digisign":
             if self._pending_sign:
                 pt = data.get("point")
@@ -873,33 +877,62 @@ class DocumentWidget(QWidget):
         self.document.doc.save(tmp, garbage=0)
         return tmp, tmp
 
-    def ocr(self, pages=None):
+    def ocr(self, pages=None, language=None, dpi=None, skip_text=True, regions=None, ask=True):
+        """OCR en otro proceso. Sin argumentos muestra el diálogo (idiomas, páginas, resolución).
+        regions={pno: [Rect]} reconoce solo esas áreas y muestra el texto obtenido."""
+        from ..core.ops import ocr_languages, words_text
+        if ask and regions is None:
+            langs = ocr_languages()
+            if not langs:
+                self.error("OCR: instala tesseract y sus paquetes de idioma (tesseract-langpack-spa…)")
+                return None
+            sel = self.organizer.selected_pages() if self.organizer_visible() else []
+            dlg = dialogs.OcrDialog(langs, len(self.document), self.view.current, sel, self.settings, self)
+            if dlg.exec() != QDialog.Accepted:
+                return None
+            pages, language, dpi, skip_text = dlg.pages(), dlg.language(), dlg.dpi.currentData(), \
+                dlg.skip.isChecked()
+        language = language or (self.settings.value("ocr/lang", "spa+eng") if self.settings else "spa+eng")
         src, tmp = self.temp_copy()
-        job = {"kind": "ocr", "src": src, "language": "spa+eng", "dpi": 200, "skip_text": True}
+        job = {"kind": "ocr", "src": src, "language": language, "dpi": int(dpi or 300), "skip_text": skip_text}
         if pages is not None:
             job["pages"] = pages
-        task = Task(job, self, "OCR", "Reconociendo texto (español/inglés)…", dialog_parent=self)
+        if regions:
+            job["regions"] = {str(p): [list(Rect(r)) for r in rs] for p, rs in regions.items()}
+        task = Task(job, self, "OCR", f"Reconociendo texto ({language})…", dialog_parent=self)
 
         def done(res):
             if tmp:
                 os.unlink(tmp)
             words = {int(k): [tuple(w) for w in v] for k, v in (res or {}).items()}
+            words = {k: v for k, v in words.items() if v}
             if not words:
-                QMessageBox.information(self, "OCR", "No hay páginas escaneadas sin texto: no se necesita OCR.")
+                if regions:
+                    self.message.emit("OCR: no se reconoció texto en el área")
+                else:
+                    QMessageBox.information(self, "OCR", "No hay páginas escaneadas sin texto: no se necesita OCR.")
                 return
 
             def op(d):
                 return sum(ops.add_invisible_text(d[p], ws) for p, ws in words.items())
-            n = self.run_edit("OCR", op, list(words))
+            n = self.run_edit("OCR de área" if regions else "OCR", op, list(words))
             self.message.emit(f"OCR: capa de texto buscable añadida en {len(words)} páginas ({n or 0} palabras)")
+            if regions:
+                text = "\n\n".join(words_text(words[p]) for p in sorted(words))
+                self.last_ocr_text = text
+                QApplication.clipboard().setText(text)
+                if self.settings is not None and self.settings.value("ocr/show_region", True, bool):
+                    dialogs.TextResultDialog("Texto reconocido (copiado al portapapeles)", text, self).show()
 
         def fail(msg):
             if tmp and os.path.exists(tmp):
                 os.unlink(tmp)
-            self.error(f"OCR: {msg}\nRequiere tesseract con los idiomas spa y eng.")
+            if msg != "Cancelado":
+                self.error(f"OCR: {msg}\nRequiere tesseract con los idiomas elegidos.")
         task.finished.connect(done)
         task.failed.connect(fail)
         task.start()
+        return task
 
     # ------------------------------------------------------- firma digital
     def signed_source(self, warn=True):

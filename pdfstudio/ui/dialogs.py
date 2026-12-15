@@ -820,3 +820,100 @@ class SignatureReportDialog(QDialog):
         if p:
             self.trust_file = p
             self.done(2)
+
+
+class OcrDialog(QDialog):
+    """OCR: idiomas instalados, páginas (todas, actual, selección o rango) y resolución."""
+
+    def __init__(self, langs, page_count, current, selected=None, settings=None, parent=None):
+        super().__init__(parent)
+        from ..core.ops import OCR_LANG_NAMES
+        self.setWindowTitle("Reconocer texto (OCR)")
+        self.page_count = page_count
+        self.current, self.selected = current, selected or []
+        f = QFormLayout(self)
+        self.langs = QListWidget()
+        chosen = (settings.value("ocr/lang", "spa+eng") if settings else "spa+eng").split("+")
+        for code in langs:
+            it = QListWidgetItem(f"{OCR_LANG_NAMES.get(code, code)} ({code})")
+            it.setData(Qt.UserRole, code)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if code in chosen else Qt.Unchecked)
+            self.langs.addItem(it)
+        self.langs.setMaximumHeight(130)
+        f.addRow("Idiomas", self.langs)
+        self.scope = QComboBox()
+        self.scope.addItem("Todas las páginas", "all")
+        self.scope.addItem(f"Página actual ({current + 1})", "current")
+        if self.selected:
+            self.scope.addItem(f"Páginas seleccionadas ({len(self.selected)})", "selected")
+        self.scope.addItem("Rango…", "range")
+        self.range = QLineEdit()
+        self.range.setPlaceholderText(f"p. ej. 1-3,5 (de 1-{page_count})")
+        self.range.setEnabled(False)
+        self.scope.currentIndexChanged.connect(lambda: self.range.setEnabled(self.scope.currentData() == "range"))
+        f.addRow("Páginas", self.scope)
+        f.addRow("Rango", self.range)
+        self.dpi = QComboBox()
+        for v in (200, 300, 400):
+            self.dpi.addItem(f"{v} ppp", v)
+        self.dpi.setCurrentIndex(1)
+        f.addRow("Resolución", self.dpi)
+        self.skip = QCheckBox("Omitir páginas que ya tienen texto")
+        self.skip.setChecked(True)
+        f.addRow(self.skip)
+        f.addRow(buttons(self, "Reconocer"))
+        self.settings = settings
+
+    def language(self):
+        return "+".join(self.langs.item(i).data(Qt.UserRole) for i in range(self.langs.count())
+                        if self.langs.item(i).checkState() == Qt.Checked)
+
+    def pages(self):
+        sc = self.scope.currentData()
+        if sc == "current":
+            return [self.current]
+        if sc == "selected":
+            return list(self.selected)
+        if sc == "range":
+            from ..core.ops import parse_ranges
+            return parse_ranges(range(self.page_count), self.range.text().strip() or None)
+        return None
+
+    def accept(self):
+        if not self.language():
+            QMessageBox.warning(self, self.windowTitle(), "Elige al menos un idioma")
+            return
+        try:
+            pages = self.pages()
+        except Exception:
+            pages = []
+        if pages == []:
+            QMessageBox.warning(self, self.windowTitle(), "Rango de páginas no válido")
+            return
+        if self.settings:
+            self.settings.setValue("ocr/lang", self.language())
+        super().accept()
+
+
+class TextResultDialog(QDialog):
+    """Texto reconocido (OCR de área) con botón de copiar."""
+
+    def __init__(self, title, text, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        lay = QVBoxLayout(self)
+        self.edit = QPlainTextEdit(text)
+        lay.addWidget(self.edit)
+        row = QHBoxLayout()
+        copy = QPushButton("Copiar")
+        copy.clicked.connect(lambda: __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication
+                             .clipboard().setText(self.edit.toPlainText()))
+        row.addWidget(copy)
+        row.addStretch(1)
+        b = QDialogButtonBox(QDialogButtonBox.Close)
+        b.button(QDialogButtonBox.Close).setText("Cerrar")
+        b.rejected.connect(self.reject)
+        row.addWidget(b)
+        lay.addLayout(row)
+        self.resize(520, 320)

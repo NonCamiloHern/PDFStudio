@@ -183,3 +183,77 @@ def test_markdown_heading_hierarchy_and_profiles(tmp_path):
     bl = [{"kind": "heading", "md": "# A"}, {"kind": "heading", "md": "### B"}, {"kind": "heading", "md": "#### C"}]
     normalize_headings(bl)
     assert [b["md"] for b in bl] == ["# A", "## B", "### C"]
+
+
+# ------------------------------------------------------------------ OCR
+def _scan(tmp_path, pages=2):
+    scan = pymupdf.open()
+    for n in range(pages):
+        src = pymupdf.open()
+        p = src.new_page()
+        p.insert_text((72, 100), f"Informe clínico {n + 1}", fontname="hebo", fontsize=20)
+        p.insert_text((72, 500), "Conclusión diagnóstica final", fontsize=16)
+        pix = p.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY)
+        sp = scan.new_page()
+        sp.insert_image(sp.rect, stream=pix.tobytes("png"))
+    f = tmp_path / "scan.pdf"
+    scan.save(f)
+    return str(f)
+
+
+def test_ocr_regions_languages_pages(tmp_path):
+    from pdfstudio.core import ops, tools
+    langs = ops.ocr_languages()
+    assert "spa" in langs and "osd" not in langs
+    src = _scan(tmp_path, 3)
+    # solo la página 2 (índice 1)
+    res = tools.ocr_pages(src, pages=[1], language="spa", dpi=200)
+    assert list(res) == [1] and "Informe" in ops.words_text(res[1])
+    # región: solo la conclusión, con coordenadas de página
+    res = tools.ocr_pages(src, language="spa", dpi=300, regions={"0": [[60, 470, 400, 520]]})
+    text = ops.words_text(res[0])
+    assert "Conclusión" in text and "Informe" not in text
+    assert all(470 <= (w[1] + w[3]) / 2 <= 520 and w[0] >= 60 for w in res[0])
+    # página girada: las coordenadas siguen siendo las de la página sin rotar
+    d = pymupdf.open(src)
+    d[0].set_rotation(90)
+    rot = tmp_path / "rot.pdf"
+    d.save(rot)
+    res = tools.ocr_pages(str(rot), language="spa+eng", dpi=300, regions={0: [[60, 470, 400, 520]]})
+    assert "Conclusión" in ops.words_text(res[0])
+
+
+def test_ocr_gui_dialog_and_region(win, tmp_path, monkeypatch):
+    import pdfstudio.ui.dialogs as dlg
+    from PySide6.QtWidgets import QApplication
+    src = _scan(tmp_path, 3)
+    dw = win.open_path(src)
+    pump(200)
+
+    def fake_exec(self):
+        for i in range(self.langs.count()):
+            it = self.langs.item(i)
+            it.setCheckState(Qt.Checked if it.data(Qt.UserRole) == "spa" else Qt.Unchecked)
+        self.scope.setCurrentIndex(self.scope.findData("range"))
+        self.range.setText("2-3")
+        self.dpi.setCurrentIndex(0)
+        self.accept()
+        return self.result()
+    monkeypatch.setattr(dlg.OcrDialog, "exec", fake_exec)
+    win.do("ocr")
+    assert wait_until(lambda: "Informe" in dw.document.page(2).get_text(), 30000)
+    assert "Informe" in dw.document.page(1).get_text() and not dw.document.page(0).get_text().strip()
+    assert win.settings.value("ocr/lang") == "spa"
+    assert dw.document.undo_name() == "OCR"
+    # OCR de área con la herramienta: arrastre sobre la conclusión de la página 1
+    shown = []
+    monkeypatch.setattr(dlg.TextResultDialog, "show", lambda self: shown.append(self.edit.toPlainText()))
+    dw.view.set_zoom(1.0)
+    dw.view.go_to(0, pymupdf.Rect(60, 470, 400, 520), center=True)
+    pump()
+    win.set_tool("ocr-region")
+    drag(dw.view.viewport(), vp(dw, 0, 60, 470), vp(dw, 0, 400, 525))
+    assert wait_until(lambda: shown, 30000)
+    assert "Conclusión" in shown[0] and "Informe" not in shown[0]
+    assert "Conclusión" in QApplication.clipboard().text()
+    assert "Conclusión" in dw.document.page(0).get_text()

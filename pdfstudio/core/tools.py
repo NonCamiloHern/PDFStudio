@@ -43,21 +43,31 @@ def compress(src: str, out: str, level="media", progress=None):
     return {"before": os.path.getsize(src), "after": os.path.getsize(out), "out": out}
 
 
-def ocr_pages(src: str, pages=None, language="spa+eng", dpi=200, progress=None, skip_text=True):
-    """Devuelve {pno: [(x0,y0,x1,y1,word)]} para las páginas reconocidas."""
+def ocr_pages(src: str, pages=None, language="spa+eng", dpi=200, progress=None, skip_text=True, regions=None):
+    """Devuelve {pno: [(x0,y0,x1,y1,word)]} para las páginas reconocidas.
+
+    regions: {pno: [rect, ...]} (coordenadas sin rotar) para reconocer solo esas áreas;
+    con regiones no se omiten páginas con texto."""
     out = {}
     with pymupdf.open(src) as d:
-        pages = list(range(len(d))) if pages is None else list(pages)
+        if regions:
+            pages = sorted(int(k) for k in regions)
+        else:
+            pages = list(range(len(d))) if pages is None else list(pages)
         for i, pno in enumerate(pages):
             page = d[pno]
-            if skip_text and ops.page_has_text(page):
+            if not regions and skip_text and ops.page_has_text(page):
                 if progress:
                     progress(i + 1, len(pages))
                 continue
             rot = page.rotation
             if rot:
                 page.set_rotation(0)  # documento temporal sin journal
-            out[pno] = ops.ocr_words(page, language, dpi)
+            if regions:
+                rs = regions.get(pno, regions.get(str(pno), []))
+                out[pno] = [w for r in rs for w in ops.ocr_words(page, language, dpi, clip=r)]
+            else:
+                out[pno] = ops.ocr_words(page, language, dpi)
             if progress:
                 progress(i + 1, len(pages))
     return out

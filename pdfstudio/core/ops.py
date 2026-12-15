@@ -711,10 +711,53 @@ def form_fields(doc):
 
 
 # --------------------------------------------------------------------- OCR
-def ocr_words(page, language="spa+eng", dpi=200):
-    """Reconoce texto de una página y devuelve [(x0,y0,x1,y1,word)] (sin modificar)."""
-    tp = page.get_textpage_ocr(language=language, dpi=dpi, full=True)
-    return [tuple(w[:5]) for w in page.get_text("words", textpage=tp)]
+def ocr_words(page, language="spa+eng", dpi=200, clip=None):
+    """Reconoce texto de una página (o de la región `clip`, en coordenadas sin rotar de
+    una página sin rotación) y devuelve [(x0,y0,x1,y1,word)] en coordenadas de la página."""
+    if clip is None:
+        tp = page.get_textpage_ocr(language=language, dpi=dpi, full=True)
+        return [tuple(w[:5]) for w in page.get_text("words", textpage=tp)]
+    clip = Rect(clip) & page.rect
+    if clip.is_empty or clip.width < 4 or clip.height < 4:
+        return []
+    pix = page.get_pixmap(dpi=dpi, clip=clip, alpha=False)
+    with pymupdf.open("pdf", pix.pdfocr_tobytes(language=language)) as od:
+        op = od[0]
+        sx, sy = clip.width / op.rect.width, clip.height / op.rect.height
+        return [(clip.x0 + w[0] * sx, clip.y0 + w[1] * sy, clip.x0 + w[2] * sx, clip.y0 + w[3] * sy, w[4])
+                for w in op.get_text("words")]
+
+
+OCR_LANG_NAMES = {"spa": "Español", "eng": "Inglés", "fra": "Francés", "deu": "Alemán", "ita": "Italiano",
+                  "por": "Portugués", "cat": "Catalán", "glg": "Gallego", "eus": "Euskera", "nld": "Neerlandés",
+                  "rus": "Ruso", "ell": "Griego", "lat": "Latín", "chi_sim": "Chino simplificado",
+                  "jpn": "Japonés", "ara": "Árabe"}
+
+
+def ocr_languages():
+    """Idiomas instalados de tesseract (sin «osd»), o [] si no está instalado."""
+    import shutil
+    import subprocess
+    exe = shutil.which("tesseract")
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "--list-langs"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return []
+    return [l.strip() for l in out.splitlines()[1:] if l.strip() and l.strip() not in ("osd", "equ")]
+
+
+def words_text(words):
+    """Texto de palabras OCR en orden de lectura (líneas por altura)."""
+    lines = []
+    for w in sorted(words, key=lambda w: ((w[1] + w[3]) / 2, w[0])):
+        h = w[3] - w[1]
+        if lines and abs((w[1] + w[3]) / 2 - lines[-1][0]) < h * .5:
+            lines[-1][1].append(w)
+        else:
+            lines.append([(w[1] + w[3]) / 2, [w]])
+    return "\n".join(" ".join(x[4] for x in sorted(l[1], key=lambda w: w[0])) for l in lines)
 
 
 def add_invisible_text(page, words, fontname="helv"):

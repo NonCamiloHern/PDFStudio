@@ -26,7 +26,7 @@ QUICK = [
     ("Editar PDF", "edit-text", "#ff9f0a", "Edita texto e imágenes directamente en la página"),
     ("PDF a Word", "word", "#0a84ff", "Convierte a Word, Excel, PowerPoint e imágenes"),
     ("PDF a Markdown", "md", "#5e5ce6", "Texto estructurado para IA y documentación"),
-    ("OCR", "ocr", "#30b0c7", "Reconoce texto en escaneados (español e inglés)"),
+    ("OCR", "ocr", "#30b0c7", "Reconoce texto en escaneados (varios idiomas)"),
     ("Firmar PDF", "signature", "#bf5af2", "Firma manuscrita, de imagen o de texto"),
     ("Unir PDF", "merge", "#34c759", "Combina varios archivos en un único PDF"),
 ]
