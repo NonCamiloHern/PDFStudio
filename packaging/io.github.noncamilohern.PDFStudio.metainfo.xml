@@ -22,6 +22,7 @@
   <content_rating type="oars-1.1"/>
   <developer id="io.github.noncamilohern"><name>PDF Studio contributors</name></developer>
   <releases>
+    <release version="0.9.1" date="2026-12-15"><description><p>Release candidate: undo/redo and save robustness, large and encrypted documents, faster Excel/Word export, interface fixes.</p></description></release>
     <release version="0.9.0" date="2026-12-15"><description><p>Packaging, desktop integration, preferences, session restore, timestamps.</p></description></release>
     <release version="0.8.0" date="2026-12-15"/>
   </releases>

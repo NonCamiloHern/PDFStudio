@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.9.0 · 100 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 22 nuevas en `test_v09.py`).
+Última actualización: 2026-12-15 · versión 0.9.1 (candidato previo a 1.0) · 107 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 7 nuevas de regresión en `test_v091.py`).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -35,6 +35,41 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Avanzadas**: OCR español/inglés con capa invisible buscable (tesseract), compresión en 3 niveles, cifrado AES-256 y apertura con contraseña, redacción segura (texto, imágenes por píxeles y vectores), procesamiento por lotes.
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
+
+## 0.9.1 — candidato previo a 1.0 (verificado: `pdfstudio/tests/test_v091.py`, paquetes instalados de verdad, capturas en Wayland)
+- **Auditoría automática de la interfaz** (`test_every_ribbon_button_action_and_menu_entry`): pulsa los
+  más de 80 botones de la cinta, todas las acciones de `actions_by_id` y todas las entradas de menú con
+  diálogos simulados; ninguna excepción. Las descripciones emergentes de la cinta muestran el atajo vigente
+  (también los personalizados).
+- **Estrés de edición** (300 operaciones aleatorias: anotaciones, edición de párrafos, reemplazo, giro,
+  redacción, insertar/eliminar páginas, deshacer/rehacer, guardar cada 50): cada estado del historial se
+  reproduce idéntico en memoria, serializado y en el archivo guardado.
+- **Documentos extremos**: 1201 páginas cifradas AES-256 con permisos, esquema y una página escaneada:
+  abrir con contraseña (< 5 s), navegar, editar, girar, eliminar/deshacer, guardar conservando cifrado y
+  OCR de la página escaneada. Prueba de humo local (no versionada) con 12 PDF reales de 3 a 295 páginas y
+  hasta 98 MB: render, edición de párrafo, notas, deshacer, guardar, Word, Excel y Markdown sin errores.
+- **Sesión prolongada**: 40 ciclos abriendo 4 pestañas con edición, extracción de texto, deshacer y guardado; sin
+  crecimiento de descriptores, documentos vivos, widgets ni memoria residente (≈190 MB estable).
+- **Paquetes**: RPM 0.9.1 verificado con `verify.sh` (instala 0.9.0, actualiza a 0.9.1 conservando
+  preferencias y sesión, desinstala); Flatpak 0.9.1 construido y probado en el sandbox (ver abajo).
+- **Capturas reales** (Wayland, claro y oscuro): `docs/capturas/` (inicio, documento con inspector, organizador).
+
+## Correcciones de 0.9.1
+- «Dividir» fallaba (`TypeError`): el atributo del divisor de paneles tapaba el método `split()`.
+- Deshacer tras una operación sin cambios (p. ej. reemplazar sin coincidencias) deshacía la operación
+  anterior o fallaba con «Already at start of history»: MuPDF descarta las operaciones vacías y el
+  historial ya no les crea entrada.
+- Deshacer después de guardar podía quitar otra anotación: guardar con compactación (`garbage≥2`)
+  renumeraba los objetos del documento en memoria y desincronizaba el journal; ahora se guarda desde una copia.
+- Exportar a Excel una página con imágenes Flate tardaba > 12 s (se extraía cada imagen por línea al
+  detectar negritas); ahora 0,1 s. También en Word y en la detección de texto girado de Markdown.
+- «Ajustar ancho» con páginas verticales y apaisadas dejaba la página actual cortada a la derecha: se centra.
+- El inspector no ajustaba el texto a su ancho (valores cortados).
+- Seguridad: los lanzadores RPM y Flatpak usaban `python3 -m`, que antepone el directorio actual a
+  `sys.path`: un `pdfstudio/` en la carpeta de trabajo se habría ejecutado. Ahora `python3 -s -P`
+  (comprobado en `verify.sh` con un señuelo). El texto enviado a `spd-say`/`espeak-ng` y la ruta pasada a
+  LibreOffice no pueden interpretarse como opciones.
+- Barras de desplazamiento translúcidas (estilo macOS) en claro y oscuro.
 
 ## Nuevo en 0.9 (verificado: `pdfstudio/tests/test_v09.py`, instalación real de paquetes y capturas en Wayland)
 - **RPM** (`packaging/rpm/`: spec, `build.sh`, `verify.sh`): noarch para Fedora 45; dependencias de Fedora

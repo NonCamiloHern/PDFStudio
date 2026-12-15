@@ -259,7 +259,7 @@ def test_big_protected_scanned_document(win, tmp_path, monkeypatch):
 
 
 def test_long_session_many_documents(win, sample, tmp_path, monkeypatch):
-    """Sesión prolongada: 40 ciclos abriendo y cerrando varias pestañas con ediciones, búsqueda,
+    """Sesión prolongada: 40 ciclos abriendo y cerrando varias pestañas con ediciones, extracción de texto,
     deshacer y guardado; no crecen descriptores, documentos vivos ni memoria de render."""
     import gc
     import shutil

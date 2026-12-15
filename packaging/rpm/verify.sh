@@ -37,6 +37,7 @@ cp "$ROOT/pdfstudio/tests/data/sample.pdf" "$W/sample.pdf" 2>/dev/null || \
 cat > "$W/inner.sh" <<'INNER'
 set -eu
 W=$1; RPM1=$2; RPM2=$3; R=$W/root
+cd "$W"          # nunca desde el árbol de fuentes: el código del repositorio no debe intervenir
 rpmx() { rpm --root "$R" --define "_rpmlock_path $R/.rpm.lock" --nosignature "$@"; }
 ok() { echo "OK  $*"; }
 run() {   # ejecuta con la raíz superpuesta a /usr/bin y /usr/share
@@ -101,6 +102,12 @@ rpmx --nodeps -V pdfstudio && ok "rpm -V tras actualizar"
 grep -q '^save=Ctrl+Alt+G' "$W/home/.config/PDFStudio/PDFStudio.conf" && grep -q 'session' "$W/home/.config/PDFStudio/PDFStudio.conf" \
   && ok "preferencias y sesión conservadas tras actualizar" || { echo FALLO preferencias; exit 1; }
 run /usr/bin/pdfstudio --version >/dev/null && ok "ejecuta tras actualizar"
+# un «pdfstudio/» ajeno en la carpeta de trabajo no se ejecuta (lanzador con python3 -P)
+mkdir -p "$W/señuelo/pdfstudio"
+printf 'raise SystemExit("ejecutado código del directorio actual")\n' > "$W/señuelo/pdfstudio/__init__.py"
+v2=$(cd "$W/señuelo" && run /usr/bin/pdfstudio --version)
+[ "$v2" = "PDF Studio $(rpm -qp --qf '%{VERSION}' "$RPM2" 2>/dev/null)" ] \
+  && ok "el directorio actual no se antepone a sys.path: $v2" || { echo "FALLO directorio actual: $v2"; exit 1; }
 # desinstalación
 rpmx --nodeps -e pdfstudio
 left=$(find "$R/usr" -path "$R/usr/lib/sysimage" -prune -o \( -type f -print \) | wc -l)
@@ -108,4 +115,4 @@ left=$(find "$R/usr" -path "$R/usr/lib/sysimage" -prune -o \( -type f -print \) 
 grep -q '^save=Ctrl+Alt+G' "$W/home/.config/PDFStudio/PDFStudio.conf" && ok "preferencias conservadas tras desinstalar" || { echo FALLO preferencias; exit 1; }
 echo "VERIFICACION_RPM_COMPLETA"
 INNER
-unshare -rm sh "$W/inner.sh" "$W" "$RPM1" "$RPM2"
+unshare -rm sh ${VERIFY_TRACE:+-x} "$W/inner.sh" "$W" "$RPM1" "$RPM2"

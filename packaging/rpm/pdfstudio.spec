@@ -5,7 +5,7 @@
 %global appdir %{_datadir}/pdfstudio
 
 Name:           pdfstudio
-Version:        0.9.0
+Version:        0.9.1
 Release:        1%{?dist}
 Summary:        Native PDF editor for KDE Plasma and Wayland
 Summary(es):    Editor PDF nativo para KDE Plasma y Wayland
@@ -105,6 +105,10 @@ PYTHONPATH=%{buildroot}%{appdir}:%{buildroot}%{appdir}/vendor %{python3} -s -c \
 %{_datadir}/kio/servicemenus/pdfstudio-actions.desktop
 
 %changelog
+* Tue Dec 15 2026 PDF Studio contributors - 0.9.1-1
+- Candidato previo a 1.0: historial y guardado robustos, documentos grandes y cifrados,
+  exportación a Excel/Word más rápida, correcciones de interfaz.
+
 * Tue Dec 15 2026 PDF Studio contributors - 0.9.0-1
 - Paquete inicial: integración con KDE (lanzador, MIME, Dolphin, recientes),
   preferencias, sesión, sello de tiempo, fidelidad Word/Excel.
