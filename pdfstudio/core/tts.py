@@ -20,9 +20,11 @@ from array import array
 from pathlib import Path
 
 _GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
-ENGINE = dict(url=_GH + "v2.0.4/sherpa-onnx-v2.0.4-linux-x64-shared-lib.tar.bz2", size=10803890,
-              sha256="aa6c181dc00285bb56ad0c9d7dcce77e536d44e265f96cb87da29cc8761ab242",
-              dir="sherpa-onnx-v2.0.4-linux-x64-shared-lib",
+# 1.12.x: la serie 2.x eliminó la fonetización con espeak-ng de Kokoro (solo léxicos inglés/chino: el
+# español perdía las palabras). Las estructuras de la API en C se comprobaron contra c-api.h de esta versión.
+ENGINE = dict(url=_GH + "v1.12.40/sherpa-onnx-v1.12.40-linux-x64-shared-lib.tar.bz2", size=9041931,
+              sha256="818b9fc1e9c250472112e8d91ee92156481a5c163148565cbc92d7a39bdfbd0f",
+              dir="sherpa-onnx-v1.12.40-linux-x64-shared-lib",
               license="sherpa-onnx Apache-2.0; ONNX Runtime MIT")
 PACKS = {
     "kokoro": dict(url=_GH + "tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2", size=132353410,
@@ -172,8 +174,7 @@ class _Kokoro(ctypes.Structure):
 
 
 class _Kitten(ctypes.Structure):
-    _fields_ = [("model", _c), ("voices", _c), ("tokens", _c), ("data_dir", _c), ("length_scale", _f),
-                ("lexicon", _c)]
+    _fields_ = [("model", _c), ("voices", _c), ("tokens", _c), ("data_dir", _c), ("length_scale", _f)]
 
 
 class _Zipvoice(ctypes.Structure):
@@ -233,8 +234,11 @@ class Synth:
             k = m.kokoro
             k.model, k.voices, k.tokens = e(d / "model.int8.onnx"), e(d / "voices.bin"), e(d / "tokens.txt")
             k.data_dir, k.dict_dir = e(d / "espeak-ng-data"), e(d / "dict")
-            k.lexicon = e(f"{d / 'lexicon-us-en.txt'},{d / 'lexicon-zh.txt'}")
-            k.lang, k.length_scale = e(v["lang"]), 1.0
+            # léxico inglés (palabras inglesas dentro del texto); el resto se fonetiza con espeak-ng-data
+            # según «lang» (español incluido)
+            k.lexicon = e(d / ("lexicon-gb-en.txt" if v["lang"] == "en-gb" else "lexicon-us-en.txt"))
+            # nombres de voz de espeak-ng: «en» es el inglés británico (RP)
+            k.lang, k.length_scale = e({"en": "en-us", "en-gb": "en"}.get(v["lang"], v["lang"])), 1.0
         else:
             p = m.vits
             p.model, p.tokens, p.data_dir = e(d / PACKS[v["pack"]]["onnx"]), e(d / "tokens.txt"), e(d / "espeak-ng-data")

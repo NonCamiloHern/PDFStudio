@@ -37,12 +37,13 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
 
 ## 0.9.3 — lectura en voz alta con voces neuronales locales
-- **Motor**: sherpa-onnx 2.0.4 (Apache-2.0, con ONNX Runtime) por su API en C con ctypes (`core/tts.py`): no
+- **Motor**: sherpa-onnx 1.12.40 (Apache-2.0, con ONNX Runtime) por su API en C con ctypes (`core/tts.py`): no
   hay ruedas de onnxruntime para Python 3.15, así que Kokoro/Piper en Python no son instalables; sherpa-onnx
-  ejecuta ambos modelos. **Kokoro 82M** multilingüe int8 (Apache-2.0): Dora y Álex (español), Heart y Michael
+  ejecuta ambos modelos. La serie 2.x se descartó: quitó la fonetización con espeak-ng de Kokoro y el
+  español perdía las palabras. **Kokoro 82M** multilingüe int8 (Apache-2.0): Dora y Álex (español), Heart y Michael
   (inglés EE. UU.), Emma y George (inglés R. Unido). **Piper** como alternativa ligera en español: davefx
   (CC0) y claude (Apache-2.0); se descartaron voces Piper inglesas con licencias no comerciales.
-- **Descarga opcional** al elegir la voz (confirmación con tamaño y licencias): motor 11 MB, Kokoro 132 MB,
+- **Descarga opcional** al elegir la voz (confirmación con tamaño y licencias): motor 9 MB, Kokoro 132 MB,
   Piper 21 MB; tamaño y sha256 fijados, extracción segura (`filter="data"`), sin temporales al fallar. Los
   documentos nunca salen del equipo. No se incluyen en el RPM.
 - **Lectura**: desde la selección de texto o desde la página actual; síntesis frase a frase en el proceso de
@@ -59,6 +60,12 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
   síntesis real con el worker (`PDFSTUDIO_TEST_VOICES`): duración, tiempo real y voz femenina/masculina por
   frecuencia fundamental.
 - QtMultimedia se descartó para reproducir: su hilo de audio FFmpeg se bloqueaba al cambiar de fuente.
+- **Verificación real** (motor y modelos descargados con sha256 en una carpeta de pruebas, no en la del
+  usuario): las 6 voces Kokoro y las 2 Piper sintetizan; `test_real_neural_synthesis_worker` pasa (voz
+  femenina/masculina por F0, más rápida que el tiempo real con la carga del modelo); descarga real desde el
+  worker (Piper claude); sesión completa en Wayland con el worker real y sonido real por `pw-play`: voz Dora,
+  resaltado de cada frase en la página 1 y paso a la página 2, pausa de 1,2 s sin avanzar, fin solo (16,8 s);
+  captura `docs/capturas/lectura-voz-dark.png`. La calidad de pronunciación no se evaluó de oído.
 
 ## Correcciones de 0.9.2 (verificado: `test_v091.py`, RPM con `verify.sh`)
 - Menú principal (hamburguesa) en modo oscuro: los iconos quedaban negros; ahora se redibujan con el color del tema.
