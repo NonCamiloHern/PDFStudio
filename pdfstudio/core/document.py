@@ -182,6 +182,7 @@ class Document:
         if getattr(self.doc, "_ps_stale", False):
             return self._edit_rebased(name, fn)
         doc = self.doc
+        before = doc.journal_position()
         doc.journal_start_op(name)
         self.in_op = True
         try:
@@ -199,6 +200,10 @@ class Document:
             raise
         self.in_op = False
         doc.journal_stop_op()
+        if doc.journal_position() == before:
+            # MuPDF descarta las operaciones vacías (p. ej. reemplazar sin coincidencias): sin entrada
+            # en el historial, o deshacer quitaría la operación anterior.
+            return result
         self._hist.append(_Entry("j", name, self._ei))
         self._pos = len(self._hist)
         if pages is None:
@@ -225,6 +230,9 @@ class Document:
             raise
         self.in_op = False
         new.journal_stop_op()
+        if new.journal_position()[0] == 0:          # nada cambió: no crear época ni entrada
+            new.close()
+            return result
         self._epochs.append(new)
         self._hist.append(_Entry("s", name, self._ei, len(self._epochs) - 1))
         self._ei = len(self._epochs) - 1
@@ -275,7 +283,10 @@ class Document:
         self._notify("structure")
 
     def _refresh_cached(self):
-        """PyMuPDF cachea metadatos y esquema en Python; el journal no los actualiza."""
+        """PyMuPDF cachea metadatos y esquema en Python; el journal no los actualiza. Además, las
+        páginas aún cargadas (referencias vivas en la interfaz o pendientes del recolector) conservan
+        su lista de anotaciones y enlaces: se sincronizan con el estado deshecho/rehecho (si no,
+        una anotación deshecha seguía en memoria y reaparecía al copiar el documento)."""
         try:
             self.doc.init_doc()
         except Exception:
@@ -335,6 +346,12 @@ class Document:
                     and self.doc.get_sigflags() > 0):
                 # Sin cambios y con firmas digitales: copia exacta (reescribir invalidaría las firmas).
                 shutil.copyfile(self.path, tmp)
+            elif opts.get("garbage", 0) >= 2:
+                # garbage>=2 compacta y renumera los objetos del documento EN MEMORIA, lo que
+                # desincroniza el journal (deshacer tras guardar quitaba otra anotación): se guarda
+                # desde una copia y el documento vivo queda intacto.
+                with pymupdf.open("pdf", self.doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE)) as cp:
+                    cp.save(tmp, **opts)
             else:
                 self.doc.save(tmp, **opts)
             with open(tmp, "rb+") as f:

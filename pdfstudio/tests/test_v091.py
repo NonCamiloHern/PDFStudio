@@ -96,3 +96,94 @@ def test_split_button_opens_split_dialog(win, sample, no_modals):
     win.do("split")
     assert "QDialog" in no_modals or any("Split" in n for n in no_modals)
     assert dw.splitter.count() >= 2
+
+
+# ------------------------------------------------ edición / historial / guardado
+def _state(doc):
+    """Huella del documento: páginas, rotaciones, texto y anotaciones."""
+    return [(p.rotation, " ".join(p.get_text().split()), sorted((a.type[1], tuple(round(v) for v in a.rect))
+                                                               for a in p.annots()))
+            for p in doc]
+
+
+def test_random_edit_undo_redo_save_stress(sample, tmp_path, monkeypatch):
+    """300 operaciones aleatorias (semilla fija) mezclando anotaciones, edición de párrafos, reemplazo,
+    páginas, redacción, deshacer y rehacer; en cada paso el historial reproduce estados idénticos y el
+    archivo guardado se reabre igual."""
+    import random
+    import pdfstudio.core.document as dm
+    from pdfstudio.core import ops, textedit
+    monkeypatch.setattr(dm, "RECOVERY_DIR", tmp_path / "rec")
+    rnd = random.Random(91)
+    d = dm.Document(sample)
+    states = [_state(d.doc)]
+
+    def op_annot(doc):
+        p = doc[rnd.randrange(len(doc))]
+        x, y = rnd.uniform(50, 400), rnd.uniform(50, 700)
+        k = rnd.choice(["rect", "ellipse", "line", "highlight", "note"])
+        if k == "highlight":
+            ops.add_text_markup(p, "highlight", [pymupdf.Rect(x, y, x + 80, y + 12)], (1, 1, 0))
+        elif k == "note":
+            ops.add_note(p, (x, y), "nota")
+        else:
+            ops.add_shape(p, k, (x, y), (x + 60, y + 40), (1, 0, 0))
+
+    def op_edit(doc):
+        p = doc[rnd.randrange(len(doc))]
+        blocks = [b for b in textedit.text_blocks(p) if textedit.block_text(b).strip()]
+        if blocks:
+            b = rnd.choice(blocks)
+            textedit.replace_block(doc, p, b, textedit.block_text(b) + f" e{rnd.randrange(99)}")
+
+    def op_replace(doc):
+        textedit.replace_text(doc, doc[rnd.randrange(len(doc))], "párrafo", rnd.choice(["texto", "párrafo nuevo"]))
+
+    def op_rotate(doc):
+        ops.rotate_pages(doc, [rnd.randrange(len(doc))], rnd.choice([90, -90, 180]))
+
+    def op_redact(doc):
+        p = doc[rnd.randrange(len(doc))]
+        ops.mark_redaction(p, pymupdf.Rect(300, 600, 400, 640))
+        ops.apply_redactions(doc, [p.number])
+
+    edits = [op_annot, op_annot, op_edit, op_replace, op_rotate, op_redact]
+    empty_ops = []
+    for step in range(300):
+        r = rnd.random()
+        if r < .2 and d.can_undo():
+            d.undo()
+            states.pop()
+        elif r < .3 and d.can_redo():
+            d.redo()
+            states.append(None)          # estado tras rehacer: se comprueba abajo
+        elif r < .35:
+            n = len(d.doc)
+            if rnd.random() < .5 and n > 2:
+                d.structural("Eliminar", lambda doc: ops.delete_pages(doc, [rnd.randrange(n)]))
+            else:
+                d.structural("En blanco", lambda doc: ops.insert_blank(doc, rnd.randrange(n + 1)))
+            states.append(None)
+        else:
+            fn = rnd.choice(edits)
+            last = d._hist[d._pos - 1] if d._pos else None
+            d.edit(fn.__name__, fn, None)
+            if (d._hist[d._pos - 1] if d._pos else None) is not last:   # las vacías no entran en el historial
+                states.append(None)
+            else:
+                empty_ops.append(fn.__name__)
+        cur = _state(d.doc)
+        assert _state(pymupdf.open("pdf", d.doc.tobytes())) == cur, f"paso {step}: memoria ≠ serializado"
+        if states[-1] is None:
+            states[-1] = cur
+        assert cur == states[-1], f"paso {step}"
+        if step % 50 == 49:              # guardar (compacta) no debe alterar el historial en memoria
+            out = tmp_path / f"s{step}.pdf"
+            d.save(str(out))
+            with pymupdf.open(out) as r2:
+                assert _state(r2) == cur
+    assert empty_ops                     # el caso que antes rompía el historial se ha ejercitado
+    while d.can_undo():
+        d.undo()
+        states.pop()
+        assert _state(d.doc) == states[-1]
