@@ -185,3 +185,22 @@ def apply(app: QApplication, dark: bool):
     app.setPalette(pal)
     app.setFont(ui_font())
     app.setStyleSheet(stylesheet(c))
+
+
+def system_is_dark() -> bool:
+    """Esquema de color del escritorio (KDE/Plasma lo expone a Qt ≥ 6.5); si no se conoce,
+    se deduce de la luminosidad de la paleta del sistema."""
+    app = QApplication.instance()
+    try:
+        from PySide6.QtCore import Qt
+        cs = app.styleHints().colorScheme()
+        if cs == Qt.ColorScheme.Dark:
+            return True
+        if cs == Qt.ColorScheme.Light:
+            return False
+    except Exception:
+        pass
+    try:
+        return app.style().standardPalette().window().color().lightness() < 128
+    except Exception:
+        return False

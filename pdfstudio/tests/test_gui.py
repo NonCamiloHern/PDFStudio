@@ -25,6 +25,7 @@ def win(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(dm, "RECOVERY_DIR", tmp_path / "rec")
     monkeypatch.setattr(dlg, "SIG_DIR", tmp_path / "sig")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))   # recientes del escritorio
     from PySide6.QtCore import QSettings
     QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(tmp_path / "cfg"))
     from pdfstudio.ui.mainwindow import MainWindow

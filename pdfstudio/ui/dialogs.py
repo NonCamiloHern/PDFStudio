@@ -1041,3 +1041,132 @@ class BatchRunDialog(QDialog):
             self.cancel()
             return
         super().reject()
+
+
+class PreferencesDialog(QDialog):
+    """Preferencias persistentes (QSettings) y atajos de teclado personalizables."""
+
+    def __init__(self, win, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QKeySequenceEdit, QTableWidget, QTableWidgetItem, QHeaderView
+        self.setWindowTitle("Preferencias")
+        self.win, self.s = win, win.settings
+        s = self.s
+        lay = QVBoxLayout(self)
+        tabs = QTabWidget()
+        lay.addWidget(tabs)
+        # General
+        g = QWidget()
+        f = QFormLayout(g)
+        self.theme = QComboBox()
+        for k, v in (("system", "Según el sistema"), ("light", "Claro"), ("dark", "Oscuro")):
+            self.theme.addItem(v, k)
+        cur = s.value("prefs/theme", None) or (("dark" if s.value("dark", False, bool) else "light")
+                                                if s.contains("dark") else "system")
+        self.theme.setCurrentIndex(max(0, self.theme.findData(cur)))
+        f.addRow("Tema", self.theme)
+        self.restore = QCheckBox("Reabrir los documentos de la última sesión")
+        self.restore.setChecked(s.value("prefs/restore_session", True, bool))
+        f.addRow(self.restore)
+        self.recent = QCheckBox("Registrar los archivos en «Recientes» del escritorio (Dolphin, KDE)")
+        self.recent.setChecked(s.value("prefs/desktop_recent", True, bool))
+        f.addRow(self.recent)
+        self.autosave = QSpinBox()
+        self.autosave.setRange(10, 3600)
+        self.autosave.setSuffix(" s")
+        self.autosave.setValue(int(s.value("prefs/autosave", 45, int)))
+        f.addRow("Copia de recuperación cada", self.autosave)
+        self.ocr_lang = QLineEdit(s.value("ocr/lang", "spa+eng"))
+        f.addRow("Idiomas OCR predeterminados", self.ocr_lang)
+        tabs.addTab(g, "General")
+        # Firmas
+        fs = QWidget()
+        f = QFormLayout(fs)
+        self.tsa = QLineEdit(s.value("sign/tsa", ""))
+        self.tsa.setPlaceholderText("https://… (vacío = sin sello de tiempo)")
+        f.addRow("Servidor de sellado de tiempo", self.tsa)
+        self.online = QCheckBox("Comprobar revocación en línea (OCSP/CRL) al validar")
+        self.online.setChecked(s.value("sign/online", False, bool))
+        f.addRow(self.online)
+        note = QLabel("El sello de tiempo y la comprobación en línea envían a esos servidores el resumen "
+                      "criptográfico del documento o el certificado; el contenido no sale del equipo.")
+        note.setWordWrap(True)
+        note.setProperty("muted", True)
+        f.addRow(note)
+        tabs.addTab(fs, "Firmas")
+        # Atajos
+        sw = QWidget()
+        sl = QVBoxLayout(sw)
+        spec = win.shortcut_spec()
+        self.table = QTableWidget(len(spec), 2)
+        self.table.setHorizontalHeaderLabels(["Acción", "Atajo"])
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.editors = {}
+        for r, (sid, text, _ic, default, _fn) in enumerate(spec):
+            it = QTableWidgetItem(text)
+            it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+            it.setToolTip(f"Predeterminado: {default}")
+            self.table.setItem(r, 0, it)
+            ed = QKeySequenceEdit()
+            from PySide6.QtGui import QKeySequence
+            ed.setKeySequence(QKeySequence(win.shortcut_keys(sid).split(";")[0].strip()))
+            ed.setProperty("extra", ";".join(win.shortcut_keys(sid).split(";")[1:]))
+            if hasattr(ed, "setClearButtonEnabled"):
+                ed.setClearButtonEnabled(True)
+            self.table.setCellWidget(r, 1, ed)
+            self.editors[sid] = (ed, default)
+        sl.addWidget(self.table)
+        reset = QPushButton("Restablecer atajos predeterminados")
+        reset.clicked.connect(self.reset_shortcuts)
+        sl.addWidget(reset)
+        tabs.addTab(sw, "Atajos")
+        lay.addWidget(buttons(self, "Guardar"))
+        self.resize(560, 520)
+
+    def reset_shortcuts(self):
+        from PySide6.QtGui import QKeySequence
+        for sid, (ed, default) in self.editors.items():
+            ed.setKeySequence(QKeySequence(default.split(";")[0].strip()))
+            ed.setProperty("extra", ";".join(default.split(";")[1:]))
+
+    def shortcut_value(self, sid):
+        ed, _d = self.editors[sid]
+        first = ed.keySequence().toString()
+        extra = [k.strip() for k in (ed.property("extra") or "").split(";") if k.strip()]
+        return "; ".join([first] + extra if first else extra)
+
+    def conflicts(self):
+        seen = {}
+        for sid in self.editors:
+            for k in self.shortcut_value(sid).split(";"):
+                k = k.strip()
+                if k:
+                    seen.setdefault(k, []).append(sid)
+        return {k: v for k, v in seen.items() if len(v) > 1}
+
+    def accept(self):
+        c = self.conflicts()
+        if c:
+            QMessageBox.warning(self, self.windowTitle(), "Atajos repetidos:\n" +
+                                "\n".join(f"{k}: {', '.join(v)}" for k, v in c.items()))
+            return
+        super().accept()
+
+    def save(self):
+        s = self.s
+        s.setValue("prefs/theme", self.theme.currentData())
+        s.setValue("prefs/restore_session", self.restore.isChecked())
+        s.setValue("prefs/desktop_recent", self.recent.isChecked())
+        s.setValue("prefs/autosave", self.autosave.value())
+        s.setValue("ocr/lang", self.ocr_lang.text().strip() or "spa+eng")
+        s.setValue("sign/tsa", self.tsa.text().strip())
+        s.setValue("sign/online", self.online.isChecked())
+        for sid, (_ed, default) in self.editors.items():
+            v = self.shortcut_value(sid)
+            if v.replace(" ", "") == default.replace(" ", ""):
+                s.remove(f"shortcuts/{sid}")
+            else:
+                s.setValue(f"shortcuts/{sid}", v)
+        s.sync()

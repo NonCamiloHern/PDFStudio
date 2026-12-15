@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Studio
+GenericName=PDF Editor
+GenericName[es]=Editor de PDF
+Comment=View, annotate, edit, sign and convert PDF files
+Comment[es]=Ver, anotar, editar, firmar y convertir PDF
+Exec=pdfstudio %F
+TryExec=pdfstudio
+Icon=io.github.noncamilohern.PDFStudio
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.noncamilohern.PDFStudio
+Categories=Office;Viewer;Qt;KDE;
+MimeType=application/pdf;application/x-pdf;application/epub+zip;application/oxps;application/vnd.ms-xpsdocument;
+Keywords=pdf;editor;annotate;sign;ocr;convert;markdown;
+Keywords[es]=pdf;editor;anotar;firmar;ocr;convertir;markdown;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New window without restoring the session
+Name[es]=Nueva ventana sin restaurar la sesión
+Exec=pdfstudio --new-session

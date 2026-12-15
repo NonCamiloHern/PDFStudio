@@ -157,3 +157,13 @@ def icon(name: str, color: str | None = None, size: int = 48) -> QIcon:
 
 def clear_cache():
     _cache.clear()
+
+
+def app_icon() -> QIcon:
+    """Icono de la aplicación: el del tema (instalado por el paquete) o el SVG incluido."""
+    from pathlib import Path
+    from .. import APP_ID
+    ic = QIcon.fromTheme(APP_ID)
+    if ic.isNull():
+        ic = QIcon(str(Path(__file__).resolve().parents[1] / "data" / f"{APP_ID}.svg"))
+    return ic

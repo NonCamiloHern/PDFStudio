@@ -254,12 +254,16 @@ class MainWindow(QMainWindow):
         self.action_buttons = []
         self.reader = Reader(self)
         self.setAcceptDrops(True)
-        self._build()
-        self._shortcuts()
-        self.apply_theme()
         self._autosave = QTimer(self)
         self._autosave.timeout.connect(self.autosave)
-        self._autosave.start(45_000)
+        self._shortcuts()
+        self._build()
+        self.apply_prefs()
+        self.restore_geometry()
+        hints = QApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(lambda *_: self.settings.value("prefs/theme", "system") == "system"
+                                             and self.apply_prefs())
         self.show_home()
         QTimer.singleShot(400, self.check_recovery)
 
@@ -510,22 +514,21 @@ class MainWindow(QMainWindow):
 
     def _main_menu(self):
         m = QMenu(self)
-        m.addAction(icons.icon("open"), "Abrir…", self.open_dialog, QKeySequence.Open)
+        A = lambda sid: self.actions_by_id[sid]  # noqa: E731
+        m.addAction(A("open"))
         m.addAction(icons.icon("new"), "PDF en blanco", self.new_blank)
         self.recent_menu = m.addMenu(icons.icon("recent"), "Recientes")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         m.addSeparator()
-        m.addAction(icons.icon("save"), "Guardar", self.save, QKeySequence.Save)
-        m.addAction(icons.icon("save-as"), "Guardar como…", self.save_as, QKeySequence("Ctrl+Shift+S"))
-        m.addAction(icons.icon("print"), "Imprimir…", lambda: self.do("print"), QKeySequence.Print)
-        m.addAction(icons.icon("close"), "Cerrar documento", lambda: self.close_tab(self.doc_tabs.currentIndex()),
-                    QKeySequence("Ctrl+W"))
+        for sid in ("save", "save-as", "print", "close-doc"):
+            m.addAction(A(sid))
         m.addSeparator()
         m.addAction(icons.icon("info"), "Propiedades del documento…", lambda: self.do("properties"))
         m.addAction(icons.icon("batch"), "Procesamiento por lotes…", lambda: self.do("batch"))
+        m.addAction(A("prefs"))
         m.addSeparator()
         m.addAction(icons.icon("info"), "Acerca de y licencias", self.about)
-        m.addAction(icons.icon("close"), "Salir", self.close, QKeySequence.Quit)
+        m.addAction(A("quit"))
         return m
 
     def _fill_recent_menu(self):
@@ -533,36 +536,150 @@ class MainWindow(QMainWindow):
         for p in self.settings.value("recent", [], type=list)[:15]:
             self.recent_menu.addAction(Path(p).name, lambda p=p: self.open_path(p))
 
+    def shortcut_spec(self):
+        """(id, texto, icono, atajo predeterminado, función). Personalizables en Preferencias."""
+        z = self.zoom_by
+        return [
+            ("open", "Abrir…", "open", "Ctrl+O", self.open_dialog),
+            ("save", "Guardar", "save", "Ctrl+S", self.save),
+            ("save-as", "Guardar como…", "save-as", "Ctrl+Shift+S", self.save_as),
+            ("print", "Imprimir…", "print", "Ctrl+P", lambda: self.do("print")),
+            ("close-doc", "Cerrar documento", "close", "Ctrl+W", lambda: self.close_tab(self.doc_tabs.currentIndex())),
+            ("quit", "Salir", "close", "Ctrl+Q", self.close),
+            ("prefs", "Preferencias…", "settings", "Ctrl+,", self.preferences),
+            ("undo", "Deshacer", "undo", "Ctrl+Z", self.undo),
+            ("redo", "Rehacer", "redo", "Ctrl+Y; Ctrl+Shift+Z", self.redo),
+            ("copy", "Copiar", "copy", "Ctrl+C", lambda: self.dw and self.dw.copy_text()),
+            ("select-all", "Seleccionar todo", "select", "Ctrl+A", lambda: self.dw and self.dw.view.select_all_page()),
+            ("find", "Buscar", "search", "Ctrl+F", lambda: self.dw and (self.dw.show_side(3), self.dw.search.focus())),
+            ("find-next", "Buscar siguiente", "next", "F3", lambda: self.dw and self.dw.search.step(1)),
+            ("find-prev", "Buscar anterior", "prev", "Shift+F3", lambda: self.dw and self.dw.search.step(-1)),
+            ("replace", "Reemplazar", "edit-text", "Ctrl+R", lambda: self.do("replace")),
+            ("delete", "Eliminar selección", "delete", "Del", lambda: self.dw and self.dw.delete_selection()),
+            ("fullscreen", "Pantalla completa", "fullscreen", "F11", self.toggle_fullscreen),
+            ("present", "Presentación", "present", "F5", lambda: self.do("present")),
+            ("sidebar", "Panel lateral", "sidebar", "F4", lambda: self.dw and self.dw.toggle_sidebar()),
+            ("inspector", "Inspector de propiedades", "inspector", "Ctrl+Shift+I", lambda: self.do("inspector")),
+            ("zoom-in", "Acercar", "plus", "Ctrl++; Ctrl+=", lambda: z(1.2)),
+            ("zoom-out", "Alejar", "minus", "Ctrl+-", lambda: z(1 / 1.2)),
+            ("fit-width", "Ajustar al ancho", "fit-width", "Ctrl+0", lambda: self.dw and self.dw.view.set_fit("width")),
+            ("theme", "Cambiar tema claro/oscuro", "moon", "Ctrl+Shift+D", self.toggle_theme),
+            ("next-tab", "Pestaña siguiente", "next", "Ctrl+Tab", lambda: self.doc_tabs.count() and
+             self.doc_tabs.setCurrentIndex((self.doc_tabs.currentIndex() + 1) % self.doc_tabs.count())),
+            ("escape", "Salir de la herramienta", "close", "Esc", self.escape),
+            ("tool-hand", "Herramienta mano", "hand", "Ctrl+H", lambda: self.set_tool("hand")),
+            ("tool-edit", "Herramienta editar", "edit-text", "Ctrl+E", lambda: self.set_tool("edit")),
+        ]
+
     def _shortcuts(self):
-        def add(keys, fn):
-            for k in (keys if isinstance(keys, (list, tuple)) else [keys]):
-                a = QAction(self)
-                a.setShortcut(QKeySequence(k))
-                a.setShortcutContext(Qt.WindowShortcut)
-                a.triggered.connect(fn)
-                self.addAction(a)
-        add(QKeySequence.Undo, self.undo)
-        add([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")], self.redo)
-        add(QKeySequence.Copy, lambda: self.dw and self.dw.copy_text())
-        add(QKeySequence("Ctrl+A"), lambda: self.dw and self.dw.view.select_all_page())
-        add(QKeySequence.Find, lambda: self.dw and (self.dw.show_side(3), self.dw.search.focus()))
-        add(QKeySequence("F3"), lambda: self.dw and self.dw.search.step(1))
-        add(QKeySequence("Shift+F3"), lambda: self.dw and self.dw.search.step(-1))
-        add(QKeySequence("Delete"), lambda: self.dw and self.dw.delete_selection())
-        add(QKeySequence("F11"), self.toggle_fullscreen)
-        add(QKeySequence("F5"), lambda: self.do("present"))
-        add(QKeySequence("F4"), lambda: self.dw and self.dw.toggle_sidebar())
-        add([QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")], lambda: self.zoom_by(1.2))
-        add(QKeySequence("Ctrl+-"), lambda: self.zoom_by(1 / 1.2))
-        add(QKeySequence("Ctrl+0"), lambda: self.dw and self.dw.view.set_fit("width"))
-        add(QKeySequence("Ctrl+Shift+D"), self.toggle_theme)
-        add(QKeySequence("Ctrl+Tab"), lambda: self.doc_tabs.count() and self.doc_tabs.setCurrentIndex(
-            (self.doc_tabs.currentIndex() + 1) % self.doc_tabs.count()))
-        add(QKeySequence("Escape"), self.escape)
-        add(QKeySequence("Ctrl+H"), lambda: self.set_tool("hand"))
-        add(QKeySequence("Ctrl+E"), lambda: self.set_tool("edit"))
-        add(QKeySequence("Ctrl+R"), lambda: self.do("replace"))
-        add(QKeySequence("Ctrl+Shift+I"), lambda: self.do("inspector"))
+        self.actions_by_id = {}
+        for sid, text, ic, _default, fn in self.shortcut_spec():
+            a = QAction(icons.icon(ic), text, self)
+            a.setShortcutContext(Qt.WindowShortcut)
+            a.triggered.connect(lambda _=False, fn=fn: fn())
+            a.setProperty("sid", sid)
+            self.addAction(a)
+            self.actions_by_id[sid] = a
+        self.apply_shortcuts()
+
+    def shortcut_keys(self, sid):
+        """Atajo efectivo (texto «A; B»): el personalizado o el predeterminado."""
+        default = next(d for i, _t, _ic, d, _f in self.shortcut_spec() if i == sid)
+        v = self.settings.value(f"shortcuts/{sid}", None)
+        return default if v is None else str(v)
+
+    def apply_shortcuts(self):
+        used = {}
+        for sid, a in self.actions_by_id.items():
+            keys = [QKeySequence(k.strip()) for k in self.shortcut_keys(sid).split(";") if k.strip()]
+            keys = [k for k in keys if not k.isEmpty()]
+            a.setShortcuts(keys)
+            for k in keys:
+                used.setdefault(k.toString(), []).append(sid)
+        return {k: v for k, v in used.items() if len(v) > 1}     # conflictos
+
+    def preferences(self):
+        dlg = dialogs.PreferencesDialog(self, self)
+        if dlg.exec() == QDialog.Accepted:
+            dlg.save()
+            self.apply_prefs()
+        return dlg
+
+    def apply_prefs(self):
+        """Aplica las preferencias guardadas (tema, autoguardado, atajos)."""
+        mode = self.settings.value("prefs/theme", None)
+        if mode is None:      # preferencia de 0.8 («dark») o seguir al sistema
+            mode = ("dark" if self.settings.value("dark", False, bool) else "light") \
+                if self.settings.contains("dark") else "system"
+        if mode == "system":
+            self.dark = theme.system_is_dark()
+        else:
+            self.dark = mode == "dark"
+        self.apply_theme()
+        self._autosave.start(int(self.settings.value("prefs/autosave", 45, int)) * 1000)
+        conflicts = self.apply_shortcuts()
+        if conflicts:
+            self.flash("Atajos repetidos: " + ", ".join(f"{k} ({'/'.join(v)})" for k, v in conflicts.items()), 8000)
+
+    # ------------------------------------------------------------- sesión
+    def save_session(self):
+        import json
+        docs = []
+        for i in range(self.docs.count()):
+            dw = self.docs.widget(i)
+            if dw.document.path and not getattr(dw, "compare_result", None):
+                docs.append({"path": dw.document.path, "page": dw.view.current, "zoom": round(dw.view.zoom, 4),
+                             "fit": dw.view.fit or ""})
+        cur = self.docs.currentIndex() if self.stack.currentWidget() is self.docs else -1
+        self.settings.setValue("session/docs", json.dumps(docs))
+        self.settings.setValue("session/current", cur)
+        self.settings.setValue("session/geometry", self.saveGeometry())
+        self.settings.setValue("session/state", self.saveState())
+
+    def restore_geometry(self):
+        """Tamaño y posición guardados, solo si caben en alguna pantalla actual (multimonitor)."""
+        g = self.settings.value("session/geometry")
+        if g is None:
+            return False
+        ok = self.restoreGeometry(g)
+        screens = [s.availableGeometry() for s in QApplication.screens()]
+        if ok and screens and not any(s.intersects(self.frameGeometry()) for s in screens):
+            self.resize(1320, 860)
+            self.move(screens[0].center() - self.rect().center())
+        return ok
+
+    def restore_session(self):
+        """Reabre los documentos de la última sesión (página y zoom), si la preferencia lo permite."""
+        import json
+        if not self.settings.value("prefs/restore_session", True, bool):
+            return []
+        try:
+            docs = json.loads(self.settings.value("session/docs", "[]") or "[]")
+        except ValueError:
+            return []
+        opened = []
+        for d in docs:
+            if not os.path.isfile(d.get("path", "")):
+                continue
+            dw = self.open_path(d["path"])
+            if dw is None:
+                continue
+            opened.append(dw)
+            page, zoom, fit = int(d.get("page", 0)), float(d.get("zoom", 1)), d.get("fit") or None
+
+            def place(dw=dw, page=page, zoom=zoom, fit=fit):
+                if fit:
+                    dw.view.set_fit(fit)
+                else:
+                    dw.view.set_zoom(zoom)
+                dw.view.go_to(min(page, len(dw.document) - 1))
+            QTimer.singleShot(50, place)
+        cur = int(self.settings.value("session/current", -1))
+        if opened and 0 <= cur < len(opened):
+            self.doc_tabs.setCurrentIndex(self.docs.indexOf(opened[cur]))
+        elif not opened:
+            self.show_home()
+        return opened
 
     # ================================================================= tema
     def apply_theme(self):
@@ -586,6 +703,7 @@ class MainWindow(QMainWindow):
     def toggle_theme(self):
         self.dark = not self.dark
         self.settings.setValue("dark", self.dark)
+        self.settings.setValue("prefs/theme", "dark" if self.dark else "light")
         self.apply_theme()
 
     # ============================================================ documentos
@@ -623,6 +741,9 @@ class MainWindow(QMainWindow):
     def _add_recent(self, path):
         old = self.settings.value("recent", [], type=list)
         self.settings.setValue("recent", [path] + [p for p in old if p != path][:29])
+        if self.settings.value("prefs/desktop_recent", True, bool):
+            from .. import desktop
+            desktop.add_recent(path)
 
     def open_dialog(self):
         last = self.settings.value("last_dir", str(Path.home()))
@@ -818,6 +939,7 @@ class MainWindow(QMainWindow):
                     e.ignore()
                     return
         self.reader.stop() if self.reader.active else None
+        self.save_session()
         for i in range(self.docs.count()):
             dw = self.docs.widget(i)
             dw.document.discard_recovery()

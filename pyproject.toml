@@ -17,6 +17,9 @@ dev = ["pytest>=8"]
 [project.gui-scripts]
 pdfstudio = "pdfstudio.app:main"
 
+[tool.setuptools.package-data]
+pdfstudio = ["data/*"]
+
 [tool.setuptools.packages.find]
 include = ["pdfstudio*"]
 exclude = ["pdfstudio.tests*"]

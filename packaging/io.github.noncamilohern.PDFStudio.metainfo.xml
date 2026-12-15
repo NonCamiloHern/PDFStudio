@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.noncamilohern.PDFStudio</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <name>PDF Studio</name>
+  <summary>View, annotate, edit, sign and convert PDF files</summary>
+  <summary xml:lang="es">Ver, anotar, editar, firmar y convertir PDF</summary>
+  <description>
+    <p>Native PDF editor for KDE Plasma and Wayland built with Qt and MuPDF, without Wine or Electron. It edits text in place, annotates, fills and creates forms, organizes pages and converts documents.</p>
+    <p xml:lang="es">Editor PDF nativo para KDE Plasma y Wayland basado en Qt y MuPDF.</p>
+    <ul>
+      <li>Inline paragraph editing, annotations, forms and page organization</li>
+      <li>PAdES digital signatures with timestamps and validation</li>
+      <li>OCR, compression, encryption, redaction, comparison and batch processing</li>
+      <li>Conversion to Word, Excel, PowerPoint, Markdown, images and text</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.noncamilohern.PDFStudio.desktop</launchable>
+  <provides><binary>pdfstudio</binary></provides>
+  <categories><category>Office</category><category>Viewer</category></categories>
+  <content_rating type="oars-1.1"/>
+  <developer id="io.github.noncamilohern"><name>PDF Studio contributors</name></developer>
+  <releases>
+    <release version="0.9.0" date="2026-12-15"><description><p>Packaging, desktop integration, preferences, session restore, timestamps.</p></description></release>
+    <release version="0.8.0" date="2026-12-15"/>
+  </releases>
+</component>

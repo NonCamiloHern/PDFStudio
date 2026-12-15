@@ -1,0 +1,49 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/pdf;
+Actions=word;excel;markdown;txt;compress;ocr;number;
+X-KDE-Submenu=PDF Studio
+X-KDE-Submenu[es]=PDF Studio
+Icon=io.github.noncamilohern.PDFStudio
+
+[Desktop Action word]
+Name=Convert to Word
+Name[es]=Convertir a Word
+Icon=x-office-document
+Exec=pdfstudio --batch export:DOCX %F
+
+[Desktop Action excel]
+Name=Convert to Excel
+Name[es]=Convertir a Excel
+Icon=x-office-spreadsheet
+Exec=pdfstudio --batch export:XLSX %F
+
+[Desktop Action markdown]
+Name=Convert to Markdown
+Name[es]=Convertir a Markdown
+Icon=text-markdown
+Exec=pdfstudio --batch export:MD %F
+
+[Desktop Action txt]
+Name=Extract text
+Name[es]=Extraer texto
+Icon=text-plain
+Exec=pdfstudio --batch export:TXT %F
+
+[Desktop Action compress]
+Name=Compress
+Name[es]=Comprimir
+Icon=archive-insert
+Exec=pdfstudio --batch compress %F
+
+[Desktop Action ocr]
+Name=Recognize text (OCR)
+Name[es]=Reconocer texto (OCR)
+Icon=scanner
+Exec=pdfstudio --batch ocr %F
+
+[Desktop Action number]
+Name=Number pages
+Name[es]=Numerar páginas
+Icon=format-list-ordered
+Exec=pdfstudio --batch number %F
