@@ -323,29 +323,50 @@ class DocumentWidget(QWidget):
         if not block:
             return
         st = textedit.block_style(block)
-        if abs(st["dir"][1]) > .01 or page.rotation:
-            self.message.emit("La edición integrada solo admite texto horizontal en páginas sin rotar.")
-            return
+        doc = self.document.doc
+        runs = textedit.block_runs(block)
+        styles, run_specs = [], []
+        for r in runs:
+            sp = r["span"]
+            idx = next((k for k, s2 in enumerate(styles) if textedit.same_style(s2, sp)), None)
+            if idx is None:
+                styles.append(sp)
+                idx = len(styles) - 1
+            ch = textedit.resolve_font(doc, page, sp, r["text"])
+            run_specs.append((r["text"], qt_font_for(ch, sp["size"] * self.view.zoom),
+                              textedit.int_to_rgb(sp["color"]), idx, sp["size"]))
+        dom = textedit.dominant_span(block)
+        dom_idx = next((k for k, s2 in enumerate(styles) if textedit.same_style(s2, dom)), 0)
         text = textedit.block_text(block)
-        choice = textedit.resolve_font(self.document.doc, page, textedit.dominant_span(block), text)
+        choice = textedit.resolve_font(doc, page, dom, text)
         font = qt_font_for(choice, st["size"] * self.view.zoom)
         multi = len(block["lines"]) > 1
-        ed = InlineTextEditor(text, font, st["color"], wrap=multi, align=st["align"], pt_size=st["size"])
+        # dirección del texto tal como se ve (la página puede estar girada)
+        m = page.rotation_matrix
+        vx, vy = st["dir"][0] * m.a + st["dir"][1] * m.c, st["dir"][0] * m.b + st["dir"][1] * m.d
+        upright = abs(vx) > .99
+        ed = InlineTextEditor(text, font, st["color"], wrap=multi and upright, align=st["align"],
+                              pt_size=st["size"], runs=run_specs)
+        original = ed.runs()
         rect = Rect(block["bbox"])
         self.view.clear_selection()
         self.message.emit(f"Editando · fuente: {textedit.clean_font_name(st['font'])} "
                           f"({'incrustada' if choice.source == 'embedded' else 'sistema' if choice.source == 'system' else 'estándar'})"
-                          f" {st['size']:.1f} pt · Ctrl+Intro para confirmar, Esc para cancelar")
+                          f" {st['size']:.1f} pt" + ("" if upright else " · texto girado: se edita en horizontal")
+                          + " · Ctrl+B/I estilo · Ctrl+Intro confirma, Esc cancela")
 
         def commit(new):
-            if new is None or new == text:
+            if new is None or new == original:
                 return
+            new_runs = [(t, textedit.styled_span(styles[idx if idx is not None else dom_idx], bold, italic))
+                        for t, idx, bold, italic in new]
             b = block
-
-            def op(d):
-                p = d[pno]
-                return textedit.replace_block(d, p, b, new)
-            self.run_edit("Editar texto", op, [pno])
+            res = self.run_edit("Editar texto", lambda d: textedit.replace_block(d, d[pno], b, new_runs), [pno])
+            if res is not None and res.overflow:
+                self.message.emit("Aviso: el texto no cabe en el espacio disponible y se solapa con el contenido "
+                                  "inferior. Acórtalo o deshaz (Ctrl+Z).")
+            elif res is not None and res.scale < 1:
+                self.message.emit(f"Texto ajustado al {res.scale:.0%} para no solapar el contenido inferior")
         self._open_editor(ed, pno, rect, commit)
         ed.selectAll()
 

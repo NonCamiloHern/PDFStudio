@@ -171,6 +171,8 @@ class Document:
         if self.in_op:
             raise DocumentError("Operación anidada")
         self._truncate_redo()
+        if getattr(self.doc, "_ps_stale", False):
+            return self._edit_rebased(name, fn)
         doc = self.doc
         doc.journal_start_op(name)
         self.in_op = True
@@ -183,6 +185,7 @@ class Document:
                 doc.journal_undo()
             except Exception:
                 pass
+            doc._ps_stale = True
             # No sabemos qué se tocó antes del fallo: refrescar todo.
             self._bump_structure()
             raise
@@ -194,6 +197,32 @@ class Document:
             self._bump_structure()
         else:
             self._notify("pages", set(pages))
+        return result
+
+    def _edit_rebased(self, name, fn):
+        """Edición tras un deshacer en esta época. MuPDF conserva cachés de
+        recursos (fuentes, imágenes, espacios de color por huella) que el
+        journal no revierte: una inserción idéntica a otra deshecha reutilizaría
+        un objeto eliminado («cannot find object in xref»). Se edita sobre una
+        copia nueva (época) con cachés limpias; deshacer vuelve a la anterior."""
+        new = pymupdf.open("pdf", self.doc.tobytes(garbage=0))
+        new.journal_enable()
+        new.journal_start_op(name)
+        self.in_op = True
+        try:
+            result = fn(new)
+        except BaseException:
+            self.in_op = False
+            new.close()
+            raise
+        self.in_op = False
+        new.journal_stop_op()
+        self._epochs.append(new)
+        self._hist.append(_Entry("s", name, self._ei, len(self._epochs) - 1))
+        self._ei = len(self._epochs) - 1
+        self._pos = len(self._hist)
+        self._limit_epochs()
+        self._bump_structure()
         return result
 
     def structural(self, name: str, fn):
@@ -243,6 +272,7 @@ class Document:
         e = self._hist[self._pos - 1]
         if e.kind == "j":
             self.doc.journal_undo()
+            self.doc._ps_stale = True
         else:
             self._ei = e.epoch_from
         self._pos -= 1

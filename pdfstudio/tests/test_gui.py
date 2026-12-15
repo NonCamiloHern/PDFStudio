@@ -466,3 +466,65 @@ def test_cross_page_selection(win, sample):
     win.undo()
     pump()
     assert not types(dw, 1) and not types(dw, 2)
+
+
+def test_inline_editor_mixed_styles_and_rotation(win, tmp_path):
+    from PySide6.QtGui import QTextCursor
+    from pdfstudio.core import textedit
+    src = tmp_path / "mixto.pdf"
+    d = pymupdf.open()
+    p = d.new_page()
+    x = p.insert_text((72, 100), "Inicio ", fontsize=12) and 72 + pymupdf.get_text_length("Inicio ", "helv", 12)
+    p.insert_text((x, 100), "clave", fontsize=12, fontname="hebo", color=(0, 0, .8))
+    p.insert_text((x + pymupdf.get_text_length("clave", "hebo", 12), 100), " del texto.", fontsize=12)
+    q = d.new_page()
+    q.insert_text((72, 100), "Página girada editable", fontsize=12)
+    q.set_rotation(90)
+    d.save(src)
+    dw = win.open_path(str(src))
+    pump(200)
+    v = dw.view
+    v.set_zoom(1.0)
+    v.go_to(0)
+    pump()
+    dw.edit_text_at(0, pymupdf.Point(80, 96))
+    pump()
+    ed = dw._editor
+    assert ed is not None and len(ed.runs()) == 3
+    # «Inicio» en negrita con Ctrl+B y texto nuevo al final
+    c = ed.textCursor()
+    c.setPosition(0)
+    c.setPosition(6, QTextCursor.KeepAnchor)
+    ed.setTextCursor(c)
+    QTest.keyClick(ed, Qt.Key_B, Qt.ControlModifier)
+    c.movePosition(QTextCursor.End)
+    ed.setTextCursor(c)
+    ed.insertPlainText(" Añadido")
+    ed.finish(True)
+    pump(150)
+    page = dw.document.page(0)
+    b = textedit.block_at(page, (80, 96))
+    spans = [s for ln in b["lines"] for s in ln["spans"] if s["text"].strip()]
+    text = "".join(s["text"] for ln in b["lines"] for s in ln["spans"])
+    assert "Inicio clave del texto. Añadido" in text
+    bold = {s["text"].strip(): textedit.font_style(s["font"], s["flags"])[0] for s in spans}
+    assert any(k.startswith("Inicio") and v_ for k, v_ in bold.items())
+    assert any("clave" in s["text"] and s["color"] == 0x0000CC for s in spans)
+    win.undo()
+    pump()
+    assert "Añadido" not in dw.document.page(0).get_text()
+    # página girada 90°: ya no se rechaza
+    v.go_to(1)
+    pump()
+    page = dw.document.page(1)
+    ln = textedit.text_blocks(page)[0]["lines"][0]
+    dw.edit_text_at(1, pymupdf.Rect(ln["bbox"]).tl + (3, 3))
+    pump()
+    ed = dw._editor
+    assert ed is not None
+    ed.selectAll()
+    ed.insertPlainText("Página girada editada")
+    ed.finish(True)
+    pump(150)
+    assert "Página girada editada" in dw.document.page(1).get_text()
+    assert dw.document.page(1).rotation == 90

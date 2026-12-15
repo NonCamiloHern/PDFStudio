@@ -295,3 +295,132 @@ def test_paragraph_segmentation_and_justify_roundtrip(tmp_path):
     assert [round(ln["spans"][0]["origin"][1], 1) for ln in np_["lines"]] == [round(b, 1) for b in base]
     assert all(abs(a - b) < 1.5 for a, b in zip(ends, [ln["bbox"][2] for ln in np_["lines"][:-1]]))
     assert "Título en negrita" in pg.get_text()
+
+
+def _par_doc(tmp_path, rotate=0, text_rotate=0):
+    d0 = pymupdf.open()
+    p = d0.new_page()
+    tw = pymupdf.TextWriter(p.rect)
+    f_reg, f_bold = pymupdf.Font("helv"), pymupdf.Font("hebo")
+    # línea con estilos mixtos: «Normal **negrita** normal» en rojo/azul
+    x = tw.append((72, 100), "Texto normal ", font=f_reg, fontsize=11)[1].x
+    tw.write_text(p, color=(0, 0, 0))
+    tw2 = pymupdf.TextWriter(p.rect)
+    x = tw2.append((x, 100), "muy importante", font=f_bold, fontsize=11)[1].x
+    tw2.write_text(p, color=(0.8, 0, 0))
+    tw3 = pymupdf.TextWriter(p.rect)
+    tw3.append((x, 100), " y final.", font=f_reg, fontsize=11)
+    tw3.write_text(p, color=(0, 0, 0))
+    p.insert_text((72, 140), "Debajo hay otro párrafo que no debe solaparse.", fontsize=11)
+    if text_rotate:
+        p.insert_text((300, 700), "Texto girado de prueba", fontsize=12, rotate=text_rotate)
+    if rotate:
+        p.set_rotation(rotate)
+    f = tmp_path / "mixto.pdf"
+    d0.save(f)
+    return Document(str(f))
+
+
+def _spans(page, y):
+    b = textedit.block_at(page, (100, y))
+    return [(s["text"], s["font"], s["color"]) for ln in b["lines"] for s in ln["spans"] if s["text"].strip()]
+
+
+def test_edit_mixed_styles_preserved(tmp_path):
+    d = _par_doc(tmp_path)
+    b = textedit.block_at(d.page(0), (100, 97))
+    runs = [(r["text"], r["span"]) for r in textedit.block_runs(b)]
+    assert len(runs) == 3 and "Bold" in runs[1][1]["font"]
+    # el usuario cambia una palabra de cada recorrido
+    new = [(runs[0][0].replace("normal", "común"), runs[0][1]), (runs[1][0].replace("muy ", ""), runs[1][1]),
+           (runs[2][0], runs[2][1])]
+    d.edit("e", lambda doc: textedit.replace_block(doc, doc[0], b, new), [0])
+    sp = _spans(d.page(0), 97)
+    joined = "".join(t for t, _, _ in sp)
+    assert joined.strip() == "Texto común importante y final."
+    bold = [s for s in sp if "importante" in s[0]][0]
+    assert "Bold" in bold[1] and bold[2] == 0xCC0000
+    assert all("Bold" not in f for t, f, _ in sp if "común" in t or "final" in t)
+    # quitar la negrita de un recorrido con styled_span
+    b = textedit.block_at(d.page(0), (100, 97))
+    runs = [(r["text"], textedit.styled_span(r["span"], False, False)) for r in textedit.block_runs(b)]
+    d.edit("e2", lambda doc: textedit.replace_block(doc, doc[0], b, runs), [0])
+    assert all("Bold" not in f for _, f, _ in _spans(d.page(0), 97))
+    d.undo()
+    d.undo()
+    assert "muy importante" in d.page(0).get_text()
+
+
+def test_edit_rotated_text_and_rotated_page(tmp_path):
+    for rot, trot in ((0, 90), (90, 0), (270, 0)):
+        d = _par_doc(tmp_path, rotate=rot, text_rotate=trot)
+        page = d.page(0)
+        if trot:
+            ln = [l for b in textedit.text_blocks(page) for l in b["lines"] if "girado" in l["spans"][0]["text"]][0]
+            pt = pymupdf.Rect(ln["bbox"]).bl + (2, -2)
+        else:
+            pt = (100, 97)
+        b = textedit.block_at(page, pt)
+        st = textedit.block_style(b)
+        old = textedit.block_text(b)
+        d.edit("e", lambda doc: textedit.replace_block(doc, doc[0], b, old.replace("de prueba", "editado")
+                                                       .replace("normal", "editado")), [0])
+        nb = textedit.block_at(d.page(0), pt)
+        assert "editado" in textedit.block_text(nb), (rot, trot)
+        nst = textedit.block_style(nb)
+        assert all(abs(a - c) < .02 for a, c in zip(st["dir"], nst["dir"])), (rot, trot, st["dir"], nst["dir"])
+        assert abs(nst["origin"].x - st["origin"].x) < .6 and abs(nst["origin"].y - st["origin"].y) < .6
+
+
+def test_edit_grow_avoids_overlap(tmp_path):
+    d = _par_doc(tmp_path)
+    b = textedit.block_at(d.page(0), (100, 97))
+    long = "Este texto mucho más largo ocupa varias líneas " * 4
+    # bloque de una línea: puede crecer a lo ancho; con salto de línea explícito crece hacia abajo
+    res = d.edit("e", lambda doc: textedit.replace_block(doc, doc[0], b, long + "\nsegunda línea"), [0])
+    page = d.page(0)
+    other = [l for bl in textedit.text_blocks(page) for l in bl["lines"] if "Debajo" in l["spans"][0]["text"]][0]
+    mine = [l for bl in textedit.text_blocks(page) for l in bl["lines"] if "segunda" in l["spans"][0]["text"]]
+    assert res.scale < 1 or res.overflow
+    if not res.overflow:
+        assert mine and mine[0]["bbox"][3] <= other["bbox"][1] + .5
+
+
+def test_insert_after_undo_no_stale_resources(tmp_path):
+    """Regresión: MuPDF cachea fuentes/imágenes/espacios de color por huella y el
+    journal no revierte esas cachés; tras deshacer, una inserción idéntica
+    reutilizaba un objeto eliminado (texto ilegible, imagen en blanco)."""
+    d0 = pymupdf.open()
+    for i in range(3):
+        d0.new_page().insert_text((72, 100), f"Texto pagina {i} editable", fontsize=12)
+    f = tmp_path / "c.pdf"
+    d0.save(f)
+    d = Document(str(f))
+
+    def ed(n, s):
+        b = textedit.block_at(d.page(n), (80, 96))
+        d.edit("e", lambda doc: textedit.replace_block(doc, doc[n], b, s), [n])
+    ed(0, "Cambio cero")
+    d.undo()
+    ed(1, "Cambio uno")
+    assert d.page(1).get_text().strip() == "Cambio uno"
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 30, 30), 0)
+    pix.set_rect(pix.irect, (200, 0, 0))
+    png = pix.tobytes("png")
+    d.edit("i", lambda doc: ops.insert_image(doc[0], R(50, 150, 150, 250), stream=png), [0])
+    d.undo()
+    d.edit("i2", lambda doc: ops.insert_image(doc[2], R(50, 150, 150, 250), stream=png), [2])
+    assert d.page(2).get_pixmap(clip=R(60, 160, 70, 170)).pixel(2, 2) == (200, 0, 0)
+    d.edit("s", lambda doc: ops.add_stamp(doc[0], R(200, 300, 300, 360), png), [0])
+    d.undo()
+    d.edit("s2", lambda doc: ops.add_stamp(doc[1], R(200, 300, 300, 360), png), [1])
+    assert d.page(1).get_pixmap(clip=R(240, 320, 250, 330)).pixel(2, 2) == (200, 0, 0)
+    # el historial sigue siendo coherente a través de las copias
+    d.undo()
+    assert not list(d.page(1).annots())
+    d.redo()
+    assert len(list(d.page(1).annots())) == 1
+    out = tmp_path / "c2.pdf"
+    d.write_to(str(out))
+    with pymupdf.open(out) as r:
+        assert r[1].get_text().strip().startswith("Cambio uno") and len(r[2].get_images()) == 1

@@ -6,7 +6,8 @@ vista lo retira con deleteLater()."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QTextOption, QKeySequence
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QKeySequence, QTextCharFormat, QTextCursor, QTextFormat,
+                           QTextOption)
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QLineEdit, QListWidget, QTextEdit
 
 _app_fonts = {}
@@ -35,13 +36,21 @@ def qt_font_for(choice, pixel_size):
     return f
 
 
+STYLE_IDX = QTextFormat.UserProperty + 1     # índice del estilo original (span del PDF)
+STYLE_PT = QTextFormat.UserProperty + 2      # tamaño en puntos del recorrido
+
+
 class InlineTextEditor(QTextEdit):
     """Recuadro de edición integrado. Enter = nueva línea; Ctrl+Enter o clic
-    fuera = confirmar; Esc = cancelar."""
-    committed = Signal(str)
+    fuera = confirmar; Esc = cancelar; Ctrl+B / Ctrl+I = negrita / cursiva.
+
+    Con runs=[(texto, QFont, color, idx, pt)] conserva estilos mixtos y al
+    confirmar emite [(texto, idx, negrita, cursiva)]; sin runs emite el texto."""
+    committed = Signal(object)
     cancelled = Signal()
 
-    def __init__(self, text, font: QFont, color=(0, 0, 0), wrap=True, align=0, pt_size=12.0, parent=None):
+    def __init__(self, text, font: QFont, color=(0, 0, 0), wrap=True, align=0, pt_size=12.0, parent=None,
+                 runs=None):
         super().__init__(parent)
         self.setObjectName("InlineEditor")
         self._done = False
@@ -60,16 +69,75 @@ class InlineTextEditor(QTextEdit):
                            f" selection-color: {c.name()}; }}")
         self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere if wrap else QTextOption.NoWrap)
         self.setLineWrapMode(QTextEdit.WidgetWidth if wrap else QTextEdit.NoWrap)
-        self.setPlainText(text)
+        self._rich = bool(runs)
+        self._zoom = None
+        if runs:
+            self._set_runs(runs)
+        else:
+            self.setPlainText(text)
         self.setAlignment({1: Qt.AlignHCenter, 2: Qt.AlignRight, 3: Qt.AlignJustify}.get(align, Qt.AlignLeft))
         self.document().contentsChanged.connect(self._fit)
         self._geom = None
+
+    def _set_runs(self, runs):
+        cur = QTextCursor(self.document())
+        for text, qfont, color, idx, pt in runs:
+            fmt = QTextCharFormat()
+            fmt.setFont(qfont)
+            fmt.setForeground(QColor.fromRgbF(*color))
+            fmt.setProperty(STYLE_IDX, idx)
+            fmt.setProperty(STYLE_PT, float(pt))
+            cur.insertText(text, fmt)
+        self.moveCursor(QTextCursor.Start)
+
+    def _fragments(self):
+        blk = self.document().begin()
+        while blk.isValid():
+            it = blk.begin()
+            while not it.atEnd():
+                yield blk, it.fragment()
+                it += 1
+            blk = blk.next()
+
+    def runs(self):
+        """[(texto, idx, negrita, cursiva)] fusionando tramos iguales."""
+        out, last_blk = [], None
+        for blk, fr in self._fragments():
+            fmt = fr.charFormat()
+            idx = fmt.property(STYLE_IDX)
+            key = (idx, fmt.fontWeight() >= QFont.DemiBold, fmt.fontItalic())
+            if last_blk is not None and blk != last_blk and out:
+                out.append(["\n", *out[-1][1:]])
+            last_blk = blk
+            if out and tuple(out[-1][1:]) == key:
+                out[-1][0] += fr.text()
+            else:
+                out.append([fr.text(), *key])
+        return [tuple(r) for r in out]
+
+    def _rescale(self, zoom):
+        for _blk, fr in list(self._fragments()):
+            fmt = fr.charFormat()
+            pt = fmt.property(STYLE_PT)
+            if pt is None:
+                continue
+            c = QTextCursor(self.document())
+            c.setPosition(fr.position())
+            c.setPosition(fr.position() + fr.length(), QTextCursor.KeepAnchor)
+            f = QTextCharFormat()
+            qf = fmt.font()
+            qf.setPixelSize(max(4, round(pt * zoom)))
+            f.setFont(qf)
+            c.mergeCharFormat(f)
 
     def place(self, rect: QRect, zoom: float):
         f = QFont(self._base_font)
         f.setPixelSize(max(4, round(self._pt_size * zoom)))
         if f.pixelSize() != self.font().pixelSize():
             self.setFont(f)
+        if self._rich and self._zoom is not None and abs(zoom - self._zoom) > 1e-6:
+            self._rescale(zoom)
+        self._zoom = zoom
         self._geom = QRect(rect.x() - 3, rect.y() - 3, max(rect.width() + 8, 40), max(rect.height() + 6, 18))
         self.setGeometry(self._geom)
         self._fit()
@@ -94,13 +162,26 @@ class InlineTextEditor(QTextEdit):
         if e.key() in (Qt.Key_Return, Qt.Key_Enter) and (e.modifiers() & Qt.ControlModifier or not self._wrap):
             self._finish(True)
             return
+        if e.matches(QKeySequence.Bold) or e.matches(QKeySequence.Italic):
+            self.toggle_style("bold" if e.matches(QKeySequence.Bold) else "italic")
+            return
         super().keyPressEvent(e)
+
+    def toggle_style(self, which):
+        cur = self.currentCharFormat()
+        f = QTextCharFormat()
+        if which == "bold":
+            f.setFontWeight(QFont.Normal if cur.fontWeight() >= QFont.DemiBold else QFont.Bold)
+        else:
+            f.setFontItalic(not cur.fontItalic())
+        self.mergeCurrentCharFormat(f)
 
     def event(self, e):
         # Que Ctrl+Z/Y/C/V/X/A actúen en el editor, no en el documento.
         if e.type() == QEvent.ShortcutOverride and (e.matches(QKeySequence.Undo) or e.matches(QKeySequence.Redo)
                                                     or e.matches(QKeySequence.Copy) or e.matches(QKeySequence.Paste)
-                                                    or e.matches(QKeySequence.Cut)
+                                                    or e.matches(QKeySequence.Cut) or e.matches(QKeySequence.Bold)
+                                                    or e.matches(QKeySequence.Italic)
                                                     or e.matches(QKeySequence.SelectAll)):
             e.accept()
             return True
@@ -115,7 +196,7 @@ class InlineTextEditor(QTextEdit):
         if self._done:
             return
         self._done = True
-        text = self.toPlainText()
+        text = self.runs() if self._rich else self.toPlainText()
         # Diferido: el receptor retirará este widget fuera de su manejador.
         QTimer.singleShot(0, (lambda: self.committed.emit(text)) if ok else self.cancelled.emit)
 

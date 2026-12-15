@@ -130,6 +130,39 @@ def _line_style(line):
     return clean_font_name(sp["font"]), round(sp["size"], 1), bold, italic
 
 
+def _can_join(a, b):
+    """b continúa a a por la derecha en la misma línea base (texto horizontal)."""
+    if tuple(a.get("dir", (1, 0))) != (1, 0) or tuple(b.get("dir", (1, 0))) != (1, 0):
+        return False
+    size = _line_style(a)[1]
+    return abs(a["bbox"][3] - b["bbox"][3]) < size * .25 and -size * .3 <= b["bbox"][0] - a["bbox"][2] < size * .6
+
+
+def _merge_same_row(lines):
+    """Funde tramos de una misma línea escritos como objetos separados (una
+    palabra en negrita u otro color) aunque MuPDF los dé en otro orden."""
+    out = []
+    for ln in lines:
+        out.append(ln)
+        changed = True
+        while changed:
+            changed = False
+            cur = out[-1]
+            for j in range(len(out) - 2, max(-1, len(out) - 8), -1):
+                m = out[j]
+                if _can_join(m, cur):
+                    a, b = m, cur
+                elif _can_join(cur, m):
+                    a, b = cur, m
+                else:
+                    continue
+                del out[j]
+                out[-1] = {**a, "spans": a["spans"] + b["spans"], "bbox": tuple(Rect(a["bbox"]) | Rect(b["bbox"]))}
+                changed = True
+                break
+    return out
+
+
 def paragraphs(block):
     """Divide un bloque de MuPDF en párrafos: hueco vertical mayor que el
     interlineado habitual, cambio de estilo (p. ej. un título en negrita) o
@@ -137,6 +170,10 @@ def paragraphs(block):
     lines = [ln for ln in block.get("lines", []) if ln["spans"] and "".join(s["text"] for s in ln["spans"]).strip()]
     if not lines:
         return []
+    gaps = [lines[i + 1]["bbox"][1] - lines[i]["bbox"][3] for i in range(len(lines) - 1)]
+    pos = sorted(g for g in gaps if g > -2)
+    normal = pos[len(pos) // 4] if pos else 0
+    lines = _merge_same_row(lines)
     gaps = [lines[i + 1]["bbox"][1] - lines[i]["bbox"][3] for i in range(len(lines) - 1)]
     pos = sorted(g for g in gaps if g > -2)
     normal = pos[len(pos) // 4] if pos else 0
@@ -185,26 +222,64 @@ def block_at(page, pt):
     return best
 
 
+def same_style(a, b) -> bool:
+    return (a["font"] == b["font"] and abs(a["size"] - b["size"]) < .1 and a["color"] == b["color"]
+            and (a["flags"] & ~1) == (b["flags"] & ~1))
+
+
+def _local(line):
+    """bbox de la línea en su propio marco (eje x = dirección del texto)."""
+    ux, uy = line.get("dir", (1, 0))
+    if abs(ux) > .99:
+        r = Rect(line["bbox"])
+        return (r.x0, r.y0, r.x1, r.y1) if ux > 0 else (-r.x1, -r.y1, -r.x0, -r.y0)
+    vx, vy = -uy, ux
+    pts = [Point(p) for p in (Rect(line["bbox"]).tl, Rect(line["bbox"]).br, Rect(line["bbox"]).tr,
+                              Rect(line["bbox"]).bl)]
+    xs = [p.x * ux + p.y * uy for p in pts]
+    ys = [p.x * vx + p.y * vy for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def block_runs(block):
+    """Recorridos [{'text', 'span'}] del bloque en orden: un recorrido por
+    tramo de estilo uniforme. Las líneas que continúan un párrafo se unen con
+    espacio (o sin el guion de partición); los saltos reales son '\n'."""
+    lines = [ln for ln in block.get("lines", []) if ln["spans"]]
+    runs = []
+    for i, line in enumerate(lines):
+        join = False
+        if i and runs:
+            prev = lines[i - 1]
+            size = max((s["size"] for s in line["spans"]), default=10)
+            pr, cr, fr = _local(prev), _local(line), _local(lines[0])
+            gap = cr[1] - pr[3]
+            same_par = gap < size * .8 and cr[0] - fr[0] < size * 2
+            if same_par:
+                join = True
+                if runs[-1]["text"].endswith("-"):
+                    runs[-1]["text"] = runs[-1]["text"][:-1]
+                else:
+                    runs[-1]["text"] = runs[-1]["text"].rstrip() + " "
+            else:
+                runs.append({"text": "\n", "span": runs[-1]["span"]})
+        for k, sp in enumerate(line["spans"]):
+            t = sp["text"]
+            if join and k == 0:
+                t = t.lstrip()
+            if not t:
+                continue
+            if runs and runs[-1]["text"] != "\n" and same_style(runs[-1]["span"], sp):
+                runs[-1]["text"] += t
+            else:
+                runs.append({"text": t, "span": sp})
+    return [r for r in runs if r["text"]]
+
+
 def block_text(block):
     """Texto del bloque: las líneas que continúan un párrafo se unen con espacio,
     los saltos reales se conservan."""
-    lines = block.get("lines", [])
-    out = []
-    for i, line in enumerate(lines):
-        t = "".join(s["text"] for s in line["spans"])
-        if i and out:
-            prev = lines[i - 1]
-            gap = line["bbox"][1] - prev["bbox"][3]
-            size = max((s["size"] for s in line["spans"]), default=10)
-            same_par = gap < size * .8 and line["bbox"][0] - lines[0]["bbox"][0] < size * 2
-            if same_par and not out[-1].endswith("-"):
-                out[-1] = out[-1].rstrip() + " " + t.lstrip()
-                continue
-            if same_par and out[-1].endswith("-"):
-                out[-1] = out[-1][:-1] + t.lstrip()
-                continue
-        out.append(t)
-    return "\n".join(out)
+    return "".join(r["text"] for r in block_runs(block))
 
 
 def dominant_span(block):
@@ -222,8 +297,11 @@ def block_style(block):
     lines = block.get("lines", [])
     lh = None
     if len(lines) > 1:
-        dy = [lines[i + 1]["spans"][0]["origin"][1] - lines[i]["spans"][0]["origin"][1] for i in range(len(lines) - 1)
-              if lines[i]["spans"] and lines[i + 1]["spans"]]
+        ux, uy = lines[0].get("dir", (1, 0))
+        vx, vy = -uy, ux        # perpendicular «hacia abajo» del texto
+        dy = [(lines[i + 1]["spans"][0]["origin"][0] - lines[i]["spans"][0]["origin"][0]) * vx
+              + (lines[i + 1]["spans"][0]["origin"][1] - lines[i]["spans"][0]["origin"][1]) * vy
+              for i in range(len(lines) - 1) if lines[i]["spans"] and lines[i + 1]["spans"]]
         dy = [d for d in dy if d > 0]
         if dy:
             lh = sorted(dy)[len(dy) // 2] / s["size"]
@@ -253,44 +331,230 @@ def _guess_align(block):
     return 0
 
 
-def replace_block(doc, page, block, new_text: str):
-    """Sustituye el texto de un bloque. Debe ejecutarse dentro de una operación
-    del journal. Devuelve la FontChoice usada."""
+RE_TOKEN = re.compile(r"\n|[ \t]+|[^\s]+")
+
+
+class EditResult:
+    """Resultado de replace_block: fuente principal, escala aplicada para no
+    solapar el contenido inferior (1.0 = sin cambios) y si aun así desborda."""
+
+    def __init__(self, choice, scale=1.0, overflow=False):
+        self.choice, self.scale, self.overflow = choice, scale, overflow
+        self.font = choice.font if choice else None
+
+
+def styled_span(span, bold, italic):
+    """Copia del span con el estilo pedido (negrita/cursiva activadas o no en
+    el editor). El nombre se ajusta para que resolve_font busque la variante."""
+    b0, i0 = font_style(span["font"], span["flags"])
+    if (b0, i0) == (bold, italic):
+        return span
+    sp = dict(span)
+    base = re.sub(r"[-,]?(Bold|Black|Heavy|Semibold|Demi|Italic|Oblique)+\w*$", "", clean_font_name(span["font"]),
+                  flags=re.I)
+    suffix = ("Bold" if bold else "") + ("Italic" if italic else "")
+    sp["font"] = base + ("-" + suffix if suffix else "")
+    sp["flags"] = (span["flags"] & ~(FLAG_BOLD | FLAG_ITALIC)) | (FLAG_BOLD if bold else 0) | (
+        FLAG_ITALIC if italic else 0)
+    return sp
+
+
+def _groups(tokens):
+    """Agrupa tokens: espacios / palabra (trozos sin espacio de varios estilos)."""
+    out = []
+    for t in tokens:
+        kind = t[0]
+        if kind == "w" and out and out[-1][0] == "w":
+            out[-1][1].append(t)
+        else:
+            out.append([kind, [t]])
+    return out
+
+
+def layout(runs, first_x, x0, right, align):
+    """Corta en líneas. runs: [(texto, Font, tamaño, color)]. Devuelve
+    [(x_inicio, [(dx, texto, Font, tamaño, color)], ancho_util, fin_duro, tam_max)]."""
+    tokens = []
+    for text, font, size, color in runs:
+        for m in RE_TOKEN.finditer(text):
+            tok = m.group()
+            kind = "nl" if tok == "\n" else ("sp" if tok.isspace() else "w")
+            w = 0.0 if kind == "nl" else font.text_length(tok, size)
+            tokens.append((kind, tok, w, font, size, color))
+    lines = []
+    cur, curw = [], 0.0
+
+    def avail():
+        return right - (first_x if not lines else x0)
+
+    def flush(hard):
+        nonlocal cur, curw
+        while cur and cur[-1][0] == "sp":
+            curw -= sum(t[2] for t in cur[-1][1])
+            cur.pop()
+        start = first_x if not lines else x0
+        toks = [t for g in cur for t in g[1]]
+        lines.append((start, toks, curw, hard, max((t[4] for t in toks), default=0)))
+        cur, curw = [], 0.0
+
+    for g in _groups(tokens):
+        kind, toks = g
+        if kind == "nl":
+            for _ in toks:
+                flush(True)
+            continue
+        gw = sum(t[2] for t in toks)
+        if kind == "sp":
+            if cur:
+                cur.append(g)
+                curw += gw
+            continue
+        if cur and curw + gw > avail() + .01:
+            flush(False)
+        cur.append(g)
+        curw += gw
+    flush(True)
+    # posiciones horizontales
+    out = []
+    for start, toks, w, hard, msize in lines:
+        width = right - start
+        extra = max(width - w, 0)
+        nsp = sum(1 for t in toks if t[0] == "sp")
+        x, add = start, 0.0
+        if align == 1:
+            x += extra / 2
+        elif align == 2:
+            x += extra
+        elif align == 3 and not hard and nsp:
+            add = extra / nsp
+        placed = []
+        for kind, tok, tw_, font, size, color in toks:
+            placed.append((x - start, tok, font, size, color))
+            x += tw_ + (add if kind == "sp" else 0)
+        out.append((start, placed, w, hard, msize))
+    return out
+
+
+def _obstacle_limit(page, block, x0, x1):
+    """Límite inferior disponible: lo primero que hay debajo del bloque en su
+    franja horizontal (texto o imágenes), o el borde de la página."""
+    bb = Rect(block["bbox"])
+    own = {tuple(round(v, 1) for v in ln["bbox"]) for ln in block["lines"]}
+    limit = page.rect.y1 - 4
+    for b in text_blocks(page):
+        for ln in b["lines"]:
+            r = Rect(ln["bbox"])
+            if tuple(round(v, 1) for v in ln["bbox"]) in own or r.y0 < bb.y1 - 1:
+                continue
+            if r.x1 > x0 + 1 and r.x0 < x1 - 1 and "".join(s["text"] for s in ln["spans"]).strip():
+                limit = min(limit, r.y0 - 1)
+    for info in page.get_image_info():
+        r = Rect(info["bbox"])
+        if r.y0 >= bb.y1 - 1 and r.x1 > x0 + 1 and r.x0 < x1 - 1:
+            limit = min(limit, r.y0 - 1)
+    return limit
+
+
+def replace_block(doc, page, block, new):
+    """Sustituye el texto de un bloque (párrafo). new: texto, o lista de
+    recorridos [(texto, span)] para conservar estilos mixtos. Admite texto en
+    cualquier dirección (girado o en páginas rotadas). Si el texto crece y
+    solaparía lo que hay debajo, reduce la escala hasta un 80 %; si aun así no
+    cabe, lo indica en EditResult.overflow. Debe ejecutarse dentro de una
+    operación del journal."""
     st = block_style(block)
-    if abs(st["dir"][1]) > .01:
-        raise ValueError("Solo se admite texto horizontal")
-    span = dominant_span(block)
-    choice = resolve_font(doc, page, span, new_text)
-    bbox = Rect(block["bbox"])
-    # Eliminar solo texto (no imágenes ni gráficos) del bloque.
+    dom = dominant_span(block)
+    if isinstance(new, str):
+        runs = [(new, dom)]
+    else:
+        runs = [(t, sp) for t, sp in new if t]
+    full = "".join(t for t, _ in runs)
+    choices = {}
+
+    def choice_for(sp):
+        key = (sp["font"], sp["flags"] & (FLAG_BOLD | FLAG_ITALIC | FLAG_SERIF | FLAG_MONO))
+        if key not in choices:
+            txt = "".join(t for t, s2 in runs if s2 is sp) or full
+            choices[key] = resolve_font(doc, page, sp, txt)
+        return choices[key]
+
+    # marco local: u = dirección del texto, v = perpendicular hacia "abajo"
+    ux, uy = st["dir"]
+    vx, vy = -uy, ux
+    O = Point(st["origin"])
+
+    def local(p):
+        d = Point(p) - O
+        return d.x * ux + d.y * uy, d.x * vx + d.y * vy
+
+    corners = [local(pt) for ln in block["lines"] for sp in ln["spans"]
+               for pt in (Rect(sp["bbox"]).tl, Rect(sp["bbox"]).br, Rect(sp["bbox"]).tr, Rect(sp["bbox"]).bl)]
+    horizontal = abs(ux) > .99 and abs(uy) < .01
+    axis = horizontal or abs(uy) > .99
+    # inicio de línea: por los orígenes (exacto en cualquier ángulo); fin: por
+    # las cajas (exacto en ejes; en ángulos oblicuos, ligeramente holgado)
+    starts = [local(ln["spans"][0]["origin"])[0] for ln in block["lines"] if ln["spans"]]
+    lx0 = min(starts[1:] or starts) if not axis else min(c[0] for c in corners)
+    lx1 = max(c[0] for c in corners)
+    size = st["size"]
+    pitch = (st["lineheight"] or 1.2) * size
+    multi = len(block["lines"]) > 1
+    # quitar solo el texto (no imágenes ni gráficos) del bloque
     for line in block["lines"]:
-        for s in line["spans"]:
-            r = Rect(s["bbox"])
-            # Reducir ligeramente para no tocar glifos vecinos.
-            h = r.height * .15
-            page.add_redact_annot(Rect(r.x0 + .3, r.y0 + h, r.x1 - .3, r.y1 - h), fill=None)
+        for sp in line["spans"]:
+            r = Rect(sp["bbox"])
+            if abs(ux) >= abs(uy):
+                h = r.height * .15
+                r = Rect(r.x0 + .3, r.y0 + h, r.x1 - .3, r.y1 - h)
+            else:
+                w = r.width * .15
+                r = Rect(r.x0 + w, r.y0 + .3, r.x1 - w, r.y1 - .3)
+            page.add_redact_annot(r, fill=None)
+    limit = _obstacle_limit(page, block, Rect(block["bbox"]).x0, Rect(block["bbox"]).x1) if horizontal else None
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
-    if not new_text.strip():
-        return choice
-    size = st["size"]
-    tw = pymupdf.TextWriter(page.rect, color=st["color"])
-    single = "\n" not in new_text and len(block["lines"]) == 1
-    if single and choice.font.text_length(new_text, size) <= max(bbox.width * 1.6, page.rect.width - bbox.x0 - 20):
-        tw.append(st["origin"], new_text, font=choice.font, fontsize=size)
-    else:
-        # Rectángulo con el ancho original y alto disponible hasta el pie de página.
-        # pos = línea base de la primera línea: conserva posición vertical exacta
-        # y la sangría de primera línea; el resto de líneas empieza en bbox.x0.
-        # fill_textbox deja 2 pt de margen izquierdo en las líneas de continuación.
-        rect = Rect(bbox.x0 - 2, bbox.y0 - size, max(bbox.x1, bbox.x0 + size * 4), page.rect.height - 5)
-        lh = st["lineheight"] or 1.2
-        rest = tw.fill_textbox(rect, new_text, pos=st["origin"], font=choice.font, fontsize=size, lineheight=lh,
-                               align=st["align"], warn=False)
-        if rest:
-            raise ValueError("El texto no cabe en la página")
-    tw.write_text(page, color=st["color"])
-    return choice
+    main = choice_for(dom)
+    if not full.strip():
+        return EditResult(main)
+    if multi or "\n" in full:
+        right = lx1 + .5
+    else:   # una línea (título): puede crecer hacia la derecha sin cortarse
+        if horizontal:
+            right = max(lx1 + (lx1 - lx0) * .6, page.rect.x1 - O.x - 20)
+        else:
+            right = lx1 + (lx1 - lx0) * .6
+
+    def build(scale):
+        rr = [(t, choice_for(sp).font, sp["size"] * scale, int_to_rgb(sp["color"])) for t, sp in runs]
+        lines = layout(rr, 0.0, lx0, right, st["align"] if multi else 0)
+        desc = size * scale * .25
+        return lines, (len(lines) - 1) * pitch * scale + desc
+
+    scale, lines, height = 1.0, None, 0
+    lines, height = build(1.0)
+    orig_bottom = Rect(block["bbox"]).y1
+    overflow = False
+    if limit is not None and O.y + height > max(limit, orig_bottom):
+        for sc in [x / 100 for x in range(97, 79, -3)]:
+            l2, h2 = build(sc)
+            if O.y + h2 <= max(limit, orig_bottom):
+                scale, lines, height = sc, l2, h2
+                break
+        else:
+            overflow = True
+    writers = {}
+    for k, (start, placed, _w, _hard, _ms) in enumerate(lines):
+        y = k * pitch * scale
+        for dx, tok, font, fsize, color in placed:
+            tw = writers.get(color)
+            if tw is None:
+                tw = writers[color] = pymupdf.TextWriter(page.rect, color=color)
+            tw.append(Point(O.x + start + dx, O.y + y), tok, font=font, fontsize=fsize)
+    # morph de PyMuPDF trabaja en sentido inverso al de las coordenadas de página
+    morph = None if horizontal else (O, pymupdf.Matrix(ux, -uy, -vx, vy, 0, 0))
+    for color, tw in writers.items():
+        tw.write_text(page, color=color, morph=morph)
+    return EditResult(main, scale, overflow)
 
 
 def span_at(page, pt):
