@@ -160,23 +160,34 @@ class Reader:
 
     def __init__(self, win):
         self.win = win
-        self.tts = None
+        self._tts = None
+        self._tts_ready = False      # el motor se crea al usarlo por primera vez (arranque más rápido)
         self.proc = None
         self.active = False
         self.page = 0
-        try:
-            from PySide6.QtTextToSpeech import QTextToSpeech
-            engines = QTextToSpeech.availableEngines()
-            eng = "speechd" if "speechd" in engines else (engines[0] if engines and engines[0] != "mock" else None)
-            if eng:
-                self.tts = QTextToSpeech(eng, win)
-                es = [loc for loc in self.tts.availableLocales() if loc.language() == QLocale.Spanish]
-                if es:
-                    es.sort(key=lambda loc: loc.territory() != QLocale.Spain)   # es_ES primero
-                    self.tts.setLocale(es[0])
-                self.tts.stateChanged.connect(self._state)
-        except Exception:
-            self.tts = None
+
+    @property
+    def tts(self):
+        if not self._tts_ready:
+            self._tts_ready = True
+            try:
+                from PySide6.QtTextToSpeech import QTextToSpeech
+                engines = QTextToSpeech.availableEngines()
+                eng = "speechd" if "speechd" in engines else (engines[0] if engines and engines[0] != "mock" else None)
+                if eng:
+                    self._tts = QTextToSpeech(eng, self.win)
+                    es = [loc for loc in self._tts.availableLocales() if loc.language() == QLocale.Spanish]
+                    if es:
+                        es.sort(key=lambda loc: loc.territory() != QLocale.Spain)   # es_ES primero
+                        self._tts.setLocale(es[0])
+                    self._tts.stateChanged.connect(self._state)
+            except Exception:
+                self._tts = None
+        return self._tts
+
+    @tts.setter
+    def tts(self, value):
+        self._tts, self._tts_ready = value, True
 
     @staticmethod
     def page_text(page):
@@ -234,8 +245,8 @@ class Reader:
 
     def stop(self):
         self.active = False
-        if self.tts is not None:
-            self.tts.stop()
+        if self._tts is not None:
+            self._tts.stop()
         if self.proc is not None and self.proc.state() != QProcess.NotRunning:
             self.proc.kill()
         if getattr(self.win, "speak_btn", None) is not None:
@@ -1229,6 +1240,7 @@ class MainWindow(QMainWindow):
                 self.flash("Desplazamiento automático: Esc para detener")
         elif a == "present":
             self._present = PresentationWindow(dw, v.current)
+            self._present.setScreen(self.screen())     # pantalla completa en el monitor de la ventana
             self._present.showFullScreen()
         elif a == "properties":
             self.properties(dw)

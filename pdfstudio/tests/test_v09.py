@@ -190,3 +190,71 @@ def test_session_restore_and_geometry(qapp, sample, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
     w2.close()
     w2.deleteLater()
+
+
+# ------------------------------------------------------------- HiDPI
+def test_hidpi_scale_2_renders_physical_pixels(sample, tmp_path):
+    """Con escala 200 % (QT_SCALE_FACTOR=2) el visor pide páginas a zoom×2, las miniaturas tienen el
+    doble de píxeles y los iconos incluyen versión 2×."""
+    code = r'''
+import sys, pymupdf
+from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+app = QApplication([])
+from pdfstudio.ui.mainwindow import MainWindow
+from pdfstudio.ui import icons
+w = MainWindow(); w.resize(1000, 700); w.show(); QTest.qWait(50)
+dw = w.open_path(sys.argv[1]); QTest.qWait(300)
+dw.view.set_zoom(1.0); QTest.qWait(400)
+keys = list(dw.rm.cache.d)
+assert dw.view.devicePixelRatioF() == 2.0, dw.view.devicePixelRatioF()
+assert any(abs(k[1] - 2.0) < 1e-3 for k in keys), keys
+img = dw.rm.cache.get(next(k for k in keys if abs(k[1] - 2.0) < 1e-3))
+assert img.width() > 1100
+QTest.qWait(500)
+th = [v for k, v in dw.rm.thumbs.d.items()]
+assert th and max(t.width() for t in th) >= 2 * dw.thumbs.model_.width - 2, [t.width() for t in th]
+sizes = icons.icon("save").availableSizes()
+assert any(s.width() >= 96 for s in sizes), sizes
+for i in range(w.docs.count()):
+    d = w.docs.widget(i).document
+    d._saved_id = d._hist[-1].id if d._hist else None
+print("OK")
+'''
+    env = dict(os.environ, PYTHONPATH=str(ROOT), QT_QPA_PLATFORM="offscreen", QT_SCALE_FACTOR="2",
+               XDG_CONFIG_HOME=str(tmp_path / "cfg"), XDG_DATA_HOME=str(tmp_path / "data"),
+               XDG_CACHE_HOME=str(tmp_path / "cache"))
+    r = subprocess.run([sys.executable, "-c", code, sample], capture_output=True, text=True, env=env, timeout=120)
+    assert "OK" in r.stdout, r.stderr[-800:]
+
+
+def test_geometry_offscreen_and_system_theme(win, monkeypatch):
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QApplication
+    from pdfstudio.ui import theme
+    # geometría de un monitor que ya no existe (p. ej. externo desconectado)
+    win.setGeometry(QRect(9000, 9000, 800, 600))
+    win.settings.setValue("session/geometry", win.saveGeometry())
+    win.move(0, 0)
+    assert win.restore_geometry()
+    scr = QApplication.primaryScreen().availableGeometry()
+    assert scr.intersects(win.frameGeometry())
+    # tema «según el sistema»
+    win.settings.setValue("prefs/theme", "system")
+    monkeypatch.setattr(theme, "system_is_dark", lambda: True)
+    win.apply_prefs()
+    assert win.dark and theme.is_dark()
+    monkeypatch.setattr(theme, "system_is_dark", lambda: False)
+    win.apply_prefs()
+    assert not win.dark and not theme.is_dark()
+
+
+# ------------------------------------------------------ rendimiento
+def test_startup_lazy_tts_and_idle_cpu(win, sample):
+    import time
+    assert win.reader._tts is None and not win.reader._tts_ready     # TTS no se crea al arrancar
+    win.open_path(sample)
+    pump(1500)                                                        # render inicial y miniaturas
+    c0 = time.process_time()
+    pump(2000)
+    assert time.process_time() - c0 < 0.1                             # sin temporizadores activos en reposo

@@ -144,13 +144,16 @@ def icon(name: str, color: str | None = None, size: int = 48) -> QIcon:
     fill = "none"
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{d}" fill="{fill}" '
            f'stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    q = QPainter(pm)
-    q.setRenderHint(QPainter.Antialiasing)
-    QSvgRenderer(QByteArray(svg.encode())).render(q, QRectF(0, 0, size, size))
-    q.end()
-    ic = QIcon(pm)
+    ic = QIcon()
+    rend = QSvgRenderer(QByteArray(svg.encode()))
+    for px in (size, size * 2):          # 2× para pantallas HiDPI (escala 150–300 %)
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.Antialiasing)
+        rend.render(q, QRectF(0, 0, px, px))
+        q.end()
+        ic.addPixmap(pm)
     _cache[key] = ic
     return ic
 

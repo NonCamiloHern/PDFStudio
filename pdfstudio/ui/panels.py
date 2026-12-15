@@ -56,7 +56,10 @@ class ThumbModel(QAbstractListModel):
         if role == Qt.DisplayRole:
             return str(r + 1)
         if role == Qt.DecorationRole:
-            return self.rm.thumbnail(r, self.width)
+            # HiDPI: miniatura con los píxeles físicos de la pantalla (nítida a 200 %)
+            from PySide6.QtGui import QGuiApplication
+            dpr = min(max(QGuiApplication.instance().devicePixelRatio(), 1.0), 3.0)
+            return self.rm.thumbnail(r, int(self.width * dpr))
         if role == Qt.UserRole:
             return r
         return None
