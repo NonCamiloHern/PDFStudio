@@ -470,7 +470,7 @@ class Converter:
             tmp = pymupdf.open()
             np_ = tmp.new_page(width=r.height, height=r.width)
             np_.show_pdf_page(np_.rect, self.doc, page.number, rotate=rot)
-            lines = [ln for b in np_.get_text("dict")["blocks"] for ln in b.get("lines", [])]
+            lines = [ln for b in np_.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"] for ln in b.get("lines", [])]
             if sum(1 for ln in lines if ln["dir"][0] > .9) > len(lines) * .6:
                 self._tmp_docs.append(tmp)
                 self.stats["rotated"] += 1

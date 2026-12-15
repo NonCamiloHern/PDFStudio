@@ -226,7 +226,9 @@ class Reader:
         else:
             import shutil
             exe = shutil.which("spd-say")
-            args = ["-w", "-l", "es", text[:20000]] if exe else ["-v", "es", text[:20000]]
+            # El texto viene del PDF: con un espacio delante nunca se interpreta como opción («-…»).
+            say = " " + text[:20000]
+            args = ["-w", "-l", "es", say] if exe else ["-v", "es", say]
             exe = exe or shutil.which("espeak-ng")
             self.proc = QProcess(self.win)
             self.proc.finished.connect(self._proc_done)

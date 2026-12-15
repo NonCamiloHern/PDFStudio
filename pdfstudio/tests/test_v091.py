@@ -187,3 +187,153 @@ def test_random_edit_undo_redo_save_stress(sample, tmp_path, monkeypatch):
         d.undo()
         states.pop()
         assert _state(d.doc) == states[-1]
+
+
+def _big_protected(path, n=1200, pw="clave"):
+    """n páginas con texto, una página escaneada (solo imagen), anotaciones y esquema; AES-256."""
+    d = pymupdf.open()
+    for i in range(n):
+        p = d.new_page()
+        p.insert_text((72, 72), f"Página {i + 1} capítulo {i // 100}", fontsize=14)
+        if i % 250 == 0:
+            p.add_highlight_annot(pymupdf.Rect(70, 58, 200, 76))
+    src = pymupdf.open()
+    sp = src.new_page()
+    sp.insert_text((72, 120), "Documento escaneado de prueba", fontsize=22)
+    pix = sp.get_pixmap(dpi=120, colorspace=pymupdf.csGRAY)
+    scan = d.new_page(pno=5)
+    scan.insert_image(scan.rect, stream=pix.tobytes("png"))
+    d.set_toc([[1, f"Capítulo {c}", c * 100 + 1] for c in range(n // 100)])
+    d.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=pw, owner_pw=pw + "-dueño",
+           permissions=pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_COPY)
+    return n + 1
+
+
+def test_big_protected_scanned_document(win, tmp_path, monkeypatch):
+    """Más de 1000 páginas, cifrado AES-256 con permisos, página escaneada: abrir con contraseña,
+    navegar, editar, operaciones de página, deshacer, guardar conservando el cifrado y OCR."""
+    import time
+    from PySide6.QtWidgets import QDialog
+    from pdfstudio.core import ops, tools
+    from pdfstudio.ui import dialogs
+    f = tmp_path / "grande-cifrado.pdf"
+    n = _big_protected(f)
+    asked = []
+    monkeypatch.setattr(dialogs.PasswordDialog, "exec",
+                        lambda self: (asked.append(1), self.pw.setText("clave"), QDialog.Accepted)[2])
+    t = time.time()
+    dw = win.open_path(str(f))
+    pump(100)
+    assert dw is not None and asked and dw.document.encrypted and len(dw.document) == n
+    assert time.time() - t < 5
+    assert len(dw.document.doc.get_toc()) == 12
+    dw.view.go_to(1100)
+    pump(300)
+    assert abs(dw.view.current - 1100) <= 1
+    t = time.time()
+    dw.run_edit("Nota", lambda d: ops.add_note(d[1100], (50, 50), "x"), [1100])
+    dw.run_edit("Girar", lambda d: ops.rotate_pages(d, [1100], 90), structure=True)
+    dw.document.structural("Eliminar", lambda d: ops.delete_pages(d, [1000]))
+    assert len(dw.document) == n - 1 and time.time() - t < 10
+    dw.undo()
+    assert len(dw.document) == n
+    pump(50)
+    out = tmp_path / "guardado.pdf"
+    win._write(dw, str(out))
+    with pymupdf.open(out) as r:
+        assert r.needs_pass and not r.authenticate("mala") and r.authenticate("clave")
+        assert len(r) == n and r[1100].rotation == 90 and len(list(r[1100].annots())) == 1
+        assert len(r.get_toc()) == 12
+    # deshacer tras guardar sigue siendo coherente (guardar no altera el documento en memoria)
+    dw.undo()
+    assert dw.document.doc[1100].rotation == 0
+    # OCR de la página escaneada (sin capa de texto) en una copia descifrada
+    plain = tmp_path / "plano.pdf"
+    with pymupdf.open(f) as d:
+        d.authenticate("clave")
+        assert not ops.page_has_text(d[5])
+        d.select([5])
+        d.save(plain)
+    words = " ".join(w[4] for w in tools.ocr_pages(str(plain), dpi=150)[0]).lower()
+    assert "escaneado" in words and "prueba" in words
+
+
+def test_long_session_many_documents(win, sample, tmp_path, monkeypatch):
+    """Sesión prolongada: 40 ciclos abriendo y cerrando varias pestañas con ediciones, búsqueda,
+    deshacer y guardado; no crecen descriptores, documentos vivos ni memoria de render."""
+    import gc
+    import shutil
+    from PySide6.QtWidgets import QMessageBox
+    from pdfstudio.core import ops
+    from pdfstudio.core.document import Document
+    from pdfstudio.ui import render
+    from pdfstudio.ui.docview import DocumentWidget
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Discard)
+    files = []
+    for k in range(4):
+        files.append(tmp_path / f"d{k}.pdf")
+        shutil.copy(sample, files[-1])
+
+    def fds():
+        return len(os.listdir("/proc/self/fd"))
+
+    def live(cls):
+        gc.collect()
+        return sum(1 for o in gc.get_objects() if type(o) is cls)
+
+    def cycle(c):
+        for f in files:
+            dw = win.open_path(str(f))
+            pump(20)
+            dw.view.go_to(c % len(dw.document))
+            dw.run_edit("Nota", lambda d: ops.add_note(d[0], (40 + c, 40), "n"), [0])
+            dw.document.words(1)
+            if c % 3 == 0:
+                dw.undo()
+            if c % 5 == 0:
+                win._write(dw, str(f))
+            pump(10)
+        while win.docs.count():
+            assert win.close_tab(0)
+        pump(30)
+
+    for c in range(5):              # calentamiento: cachés de Qt y MuPDF
+        cycle(c)
+    def rss():
+        return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+    base_fd, base_docs, base_dw = fds(), live(Document), live(DocumentWidget)
+    mem = []
+    for c in range(5, 40):
+        cycle(c)
+        mem.append(rss())
+    # sin fuga apreciable: la segunda mitad de la sesión apenas crece respecto a la primera
+    assert mem[-1] - mem[len(mem) // 2] < 40 * 1024 * 1024, [m >> 20 for m in mem]
+    QtWidgets = __import__("PySide6.QtWidgets", fromlist=["QApplication"])
+    QtWidgets.QApplication.sendPostedEvents(None, 0)   # deleteLater pendientes
+    pump(50)
+    assert fds() <= base_fd + 2
+    assert live(Document) <= base_docs and live(DocumentWidget) <= base_dw
+    assert render.PAGE_POOL.used == 0
+    for f in files:
+        with pymupdf.open(f) as r:
+            assert len(r) == 5
+
+
+def test_xlsx_docx_export_fast_on_image_pages(tmp_path):
+    """Exportar a Excel/Word una página con una foto grande y muchas líneas no extrae la imagen
+    por cada línea (antes: segundos por página en documentos escaneados o ilustrados)."""
+    import time
+    from pdfstudio.core import convert
+    d = pymupdf.open()
+    p = d.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, 1600, 900, os.urandom(1600 * 900 * 3), False)
+    for k in range(3):              # imágenes Flate: «dict» con imágenes las recodifica a PNG
+        p.insert_image(pymupdf.Rect(0, k * 280, 595, k * 280 + 280), pixmap=pix)
+    for i in range(45):
+        p.insert_text((60, 60 + i * 16), f"Concepto {i}    {i * 3},50 €    {i}%", fontsize=10)
+    t = time.time()
+    convert.to_xlsx(d, str(tmp_path / "a.xlsx"))
+    convert.to_docx(d, str(tmp_path / "a.docx"))
+    assert time.time() - t < 3         # antes de 0.9.1: más de 12 s

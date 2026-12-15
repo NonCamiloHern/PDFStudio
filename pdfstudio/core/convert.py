@@ -310,7 +310,10 @@ def _cells_bold(page, cells):
     if not cells:
         return False
     clip = pymupdf.Rect(cells[0][0], cells[0][1], cells[-1][2], cells[-1][3])
-    spans = [s for b in page.get_text("dict", clip=clip)["blocks"] for ln in b.get("lines", [])
+    # Sin TEXT_PRESERVE_IMAGES: «dict» extraería además cada imagen de la zona (en páginas
+    # escaneadas o con fotos, segundos por línea al exportar a Excel).
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    spans = [s for b in page.get_text("dict", clip=clip, flags=flags)["blocks"] for ln in b.get("lines", [])
              for s in ln["spans"] if s["text"].strip()]
     return bool(spans) and all(font_style(s["font"], s["flags"])[0] for s in spans)
 
@@ -335,7 +338,7 @@ def to_docx(doc, out, progress=None, pages=None, mode="layout"):
     # tipografía dominante como estilo Normal (evita la fuente por defecto de la plantilla)
     use = {}
     for pno in pages[:20]:
-        for b in doc[pno].get_text("dict")["blocks"]:
+        for b in doc[pno].get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]:
             for ln in b.get("lines", []):
                 for sp in ln["spans"]:
                     k = (_span_props(sp, sp["size"])["font"], round(sp["size"] * 2) / 2)
@@ -1088,7 +1091,7 @@ def to_pdf(src: str, out: str):
             raise RuntimeError("Instala LibreOffice para convertir documentos ofimáticos: sudo dnf install libreoffice")
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([exe, "--headless", "--norestore", f"-env:UserInstallation=file://{tmp}/profile",
-                            "--convert-to", "pdf", "--outdir", tmp, src], check=True, timeout=300,
+                            "--convert-to", "pdf", "--outdir", tmp, str(Path(src).resolve())], check=True, timeout=300,
                            capture_output=True)
             produced = Path(tmp) / (Path(src).stem + ".pdf")
             if not produced.exists():
