@@ -7,7 +7,7 @@ import pymupdf
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QToolButton
 
 from pdfstudio.core import ops
 
@@ -528,3 +528,56 @@ def test_inline_editor_mixed_styles_and_rotation(win, tmp_path):
     pump(150)
     assert "Página girada editada" in dw.document.page(1).get_text()
     assert dw.document.page(1).rotation == 90
+
+
+def test_redesigned_home_and_bars(win, sample, monkeypatch):
+    """Inicio rediseñado (tarjetas, lista/cuadrícula, todas las herramientas) y barras compactas."""
+    from pdfstudio.ui.home import QUICK
+    h = win.home
+    win.settings.setValue("recent", [sample])
+    win.show_home()
+    assert h.table.topLevelItemCount() == 1 and h.recent.count() == 1
+    assert h.recent_stack.currentIndex() == 0
+    h.view_grid.click()
+    assert h.recent_stack.currentIndex() == 1 and h.view_grid.isChecked() and not h.view_list.isChecked()
+    h.view_list.click()
+    assert h.recent_stack.currentIndex() == 0
+    h.nav.setCurrentRow(1)
+    assert h.views.currentIndex() == 1
+    h.nav.setCurrentRow(0)
+    assert len(h.cards) == len(QUICK)
+    got = []
+    h.toolRequested.disconnect()
+    h.toolRequested.connect(got.append)
+    QTest.mouseClick(h.cards[2], Qt.LeftButton)
+    pump(50)
+    assert got == [QUICK[2][0]]
+    # Toda tarjeta rápida tiene acción en home_tool (ningún botón sin acción)
+    from PySide6.QtWidgets import QFileDialog
+    calls = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (calls.append(1), ("", ""))[1])
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a, **k: (calls.append(1), ([], ""))[1])
+    for name in ("Editar PDF", "Firmar PDF"):
+        win.home_tool(name)
+    assert len(calls) == 2
+    # Editor: deslizador de zoom y compactación de la cinta
+    dw = win.open_path(sample)
+    pump(200)
+    win.zoom_slider.setValue(150)
+    assert abs(dw.view.zoom - 1.5) < .01
+    win._update_state()
+    assert win.zoom_slider.value() == 150 and "cm" in win.page_size.text()
+    win.categories.setCurrentIndex(1)
+    win.resize(700, 600)
+    pump(100)
+    win._compact_ribbon()
+    styles = {b.toolButtonStyle() for b in win.tool_stack.currentWidget().findChildren(QToolButton)}
+    assert styles == {Qt.ToolButtonIconOnly}
+    win.resize(1900, 900)
+    pump(100)
+    win._compact_ribbon()
+    win.categories.setCurrentIndex(0)
+    pump(50)
+    win._compact_ribbon()
+    styles = {b.toolButtonStyle() for b in win.tool_stack.currentWidget().findChildren(QToolButton)}
+    assert styles == {Qt.ToolButtonTextBesideIcon}

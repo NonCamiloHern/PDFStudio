@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QProcess, QLocale
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPainter, QImage, QIntValidator
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QSizePolicy, QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QSlider, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget, QFrame)
 
@@ -288,12 +288,12 @@ class MainWindow(QMainWindow):
         self.ribbon = QWidget()
         self.ribbon.setObjectName("Ribbon")
         rl = QVBoxLayout(self.ribbon)
-        rl.setContentsMargins(6, 2, 6, 4)
+        rl.setContentsMargins(6, 0, 6, 3)
         rl.setSpacing(0)
         seg = QHBoxLayout()
         seg.addStretch()
         self.categories = QTabBar()
-        self.categories.setObjectName("Segments")
+        self.categories.setObjectName("Categories")
         self.categories.setDrawBase(False)
         self.categories.setExpanding(False)
         self.categories.setUsesScrollButtons(False)
@@ -316,7 +316,7 @@ class MainWindow(QMainWindow):
                 if it == "|":
                     sep = QFrame()
                     sep.setFrameShape(QFrame.VLine)
-                    sep.setFixedHeight(34)
+                    sep.setFixedHeight(20)
                     sep.setStyleSheet(f"color: {theme.colors()['line']};")
                     sep.setObjectName("RibbonSep")
                     wl.addWidget(sep)
@@ -325,8 +325,8 @@ class MainWindow(QMainWindow):
                 b = QToolButton()
                 b.setObjectName("RibbonButton")
                 b.setText(label)
-                b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-                b.setIconSize(QSize(22, 22))
+                b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+                b.setIconSize(QSize(18, 18))
                 b.setProperty("icon_name", ic)
                 b.setToolTip(label)
                 if kind == "tool":
@@ -358,6 +358,9 @@ class MainWindow(QMainWindow):
             wl.addStretch()
             self.tool_stack.addWidget(w)
         self.categories.currentChanged.connect(self.tool_stack.setCurrentIndex)
+        self.categories.currentChanged.connect(lambda _i: QTimer.singleShot(0, self._compact_ribbon))
+        # Ninguna categoría impone ancho mínimo a la ventana: si no cabe, se compacta.
+        self.tool_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.tool_stack, 1)
         rl.addLayout(row)
         # Barra de propiedades (color, opacidad, grosor)
@@ -407,26 +410,37 @@ class MainWindow(QMainWindow):
         bl.setSpacing(2)
         self.b_side = self._tbtn("sidebar", "Panel lateral (F4)", lambda: self.dw and self.dw.toggle_sidebar())
         bl.addWidget(self.b_side)
-        bl.addSpacing(8)
+        bl.addSpacing(6)
+        self.page_size = QLabel("")
+        self.page_size.setObjectName("Muted")
+        bl.addWidget(self.page_size)
+        bl.addSpacing(12)
+        self.status = QLabel("")
+        self.status.setObjectName("Muted")
+        self.status.setMinimumWidth(40)
+        bl.addWidget(self.status, 1)
+        nav = QWidget()
+        nav.setObjectName("NavPill")
+        nl = QHBoxLayout(nav)
+        nl.setContentsMargins(4, 0, 4, 0)
+        nl.setSpacing(0)
         for ic, tip, fn in (("first", "Primera página", lambda: self.dw and self.dw.view.go_to(0)),
                             ("prev", "Página anterior", lambda: self.dw and self.dw.view.next_page(-1))):
-            bl.addWidget(self._tbtn(ic, tip, fn))
+            nl.addWidget(self._tbtn(ic, tip, fn))
         self.page_edit = QLineEdit()
         self.page_edit.setFixedWidth(52)
         self.page_edit.setAlignment(Qt.AlignCenter)
         self.page_edit.setValidator(QIntValidator(1, 10 ** 7))
         self.page_edit.returnPressed.connect(self._goto_page)
-        bl.addWidget(self.page_edit)
+        nl.addWidget(self.page_edit)
         self.page_total = QLabel("/ 0")
         self.page_total.setObjectName("Muted")
-        bl.addWidget(self.page_total)
+        nl.addWidget(self.page_total)
         for ic, tip, fn in (("next", "Página siguiente", lambda: self.dw and self.dw.view.next_page(1)),
                             ("last", "Última página", lambda: self.dw and self.dw.view.go_to(len(self.dw.document) - 1))):
-            bl.addWidget(self._tbtn(ic, tip, fn))
-        bl.addSpacing(16)
-        self.status = QLabel("")
-        self.status.setObjectName("Muted")
-        bl.addWidget(self.status, 1)
+            nl.addWidget(self._tbtn(ic, tip, fn))
+        bl.addWidget(nav)
+        bl.addStretch(1)
         self.b_single = self._tbtn("single", "Página simple", lambda: self._spread(False), checkable=True)
         self.b_double = self._tbtn("double", "Doble página", lambda: self._spread(True), checkable=True)
         self.b_cont = self._tbtn("continuous", "Desplazamiento continuo", self._continuous, checkable=True)
@@ -434,15 +448,22 @@ class MainWindow(QMainWindow):
             bl.addWidget(b)
         bl.addSpacing(10)
         bl.addWidget(self._tbtn("minus", "Alejar (Ctrl+−)", lambda: self.zoom_by(1 / 1.2)))
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setObjectName("ZoomSlider")
+        self.zoom_slider.setRange(10, 400)
+        self.zoom_slider.setFixedWidth(110)
+        self.zoom_slider.setToolTip("Zoom")
+        self.zoom_slider.valueChanged.connect(self._zoom_slider)
+        bl.addWidget(self.zoom_slider)
+        bl.addWidget(self._tbtn("plus", "Acercar (Ctrl++)", lambda: self.zoom_by(1.2)))
         self.zoom_box = QComboBox()
         self.zoom_box.setEditable(True)
-        self.zoom_box.setFixedWidth(128)
+        self.zoom_box.setFixedWidth(118)
         self.zoom_box.addItems(["Ajustar ancho", "Ajustar página", "50%", "75%", "100%", "125%", "150%", "200%",
                                 "300%", "400%"])
         self.zoom_box.activated.connect(self._zoom_box)
         self.zoom_box.lineEdit().returnPressed.connect(lambda: self._zoom_text(self.zoom_box.currentText()))
         bl.addWidget(self.zoom_box)
-        bl.addWidget(self._tbtn("plus", "Acercar (Ctrl++)", lambda: self.zoom_by(1.2)))
         bl.addWidget(self._tbtn("fit-width", "Ajustar al ancho", lambda: self.dw and self.dw.view.set_fit("width")))
         bl.addWidget(self._tbtn("fit-page", "Ajustar página", lambda: self.dw and self.dw.view.set_fit("page")))
         bl.addSpacing(10)
@@ -797,6 +818,13 @@ class MainWindow(QMainWindow):
             if not self.zoom_box.lineEdit().hasFocus():
                 self.zoom_box.setEditText({"width": "Ajustar ancho", "page": "Ajustar página"}.get(
                     v.fit, f"{v.zoom * 100:.0f}%"))
+            if not self.zoom_slider.isSliderDown():
+                self.zoom_slider.blockSignals(True)
+                self.zoom_slider.setValue(int(round(v.zoom * 100)))
+                self.zoom_slider.blockSignals(False)
+            r = dw.document.page(v.current).rect if len(dw.document) else None
+            if r is not None:
+                self.page_size.setText(f"{r.width * 2.54 / 72:.1f} × {r.height * 2.54 / 72:.1f} cm".replace(".", ","))
             self.b_single.setChecked(not v.spread)
             self.b_double.setChecked(v.spread)
             self.b_cont.setChecked(v.continuous)
@@ -868,6 +896,27 @@ class MainWindow(QMainWindow):
         if self.dw and self.page_edit.text():
             self.dw.view.go_to(int(self.page_edit.text()) - 1)
             self.dw.view.setFocus()
+
+    def _zoom_slider(self, v):
+        if self.dw:
+            self.dw.view.set_zoom(v / 100)
+
+    def _compact_ribbon(self):
+        """Barras compactas: icono+texto; si la categoría no cabe, solo iconos."""
+        w = self.tool_stack.currentWidget()
+        if w is None:
+            return
+        bs = w.findChildren(QToolButton)
+        for b in bs:
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        need = w.layout().sizeHint().width()
+        if need > self.tool_stack.width() - 8:
+            for b in bs:
+                b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self._compact_ribbon)
 
     def zoom_by(self, f):
         if self.dw:
@@ -1271,6 +1320,16 @@ class MainWindow(QMainWindow):
             self.batch({"Comprimir PDF": "compress", "Proteger PDF": "encrypt", "OCR": "ocr"}[name])
         elif name == "Procesamiento por lotes":
             self.batch()
+        elif name in ("Editar PDF", "Firmar PDF", "Organizar páginas"):
+            f, _ = QFileDialog.getOpenFileName(self, name, last, "PDF (*.pdf)")
+            if f and (dw := self.open_path(f)):
+                if name == "Editar PDF":
+                    self.categories.setCurrentIndex(2)
+                    self.set_tool("edit")
+                elif name == "Firmar PDF":
+                    dw.choose_signature()
+                else:
+                    self.do("organize")
         elif name == "Quitar contraseña":
             f, _ = QFileDialog.getOpenFileName(self, name, last, "PDF (*.pdf)")
             if f and (dw := self.open_path(f)):
