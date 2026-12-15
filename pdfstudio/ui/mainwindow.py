@@ -1205,16 +1205,20 @@ class MainWindow(QMainWindow):
         if dlg.exec() != QDialog.Accepted:
             return
         files, op, folder, opts = dlg.values()
+        self.run_batch(files, op, folder, opts, "Procesamiento por lotes")
 
-        def done(res):
-            ok = [r for r in res if r.get("ok")]
-            bad = [r for r in res if not r.get("ok")]
-            msg = f"{len(ok)} de {len(res)} archivos procesados en:\n{folder}"
-            if bad:
-                msg += "\n\nErrores:\n" + "\n".join(f"• {Path(r['src']).name}: {r['error']}" for r in bad[:10])
-            QMessageBox.information(self, "Lotes", msg)
-        self._run_task({"kind": "batch", "files": files, "op": op, "folder": folder, "options": opts},
-                       "Procesamiento por lotes", done)
+    def run_batch(self, files, op, folder, opts, title, modal=True):
+        """Lote en el proceso de trabajo con diálogo de progreso por archivo y cancelación."""
+        dlg = dialogs.BatchRunDialog(title, files, folder, self)
+        task = Task({"kind": "batch", "files": files, "op": op, "folder": folder, "options": opts}, self)
+        dlg.attach(task)
+        self._batch_dialog = dlg
+        task.start()
+        if modal:
+            dlg.exec()
+        else:
+            dlg.show()
+        return dlg
 
     def compare(self, dw, other=None):
         """Compara el documento actual (original) con otra versión y abre el informe."""
@@ -1330,8 +1334,7 @@ class MainWindow(QMainWindow):
             folder = QFileDialog.getExistingDirectory(self, "Carpeta de salida", str(Path(fs[0]).parent))
             if not folder:
                 return
-            self._run_task({"kind": "batch", "files": fs, "op": f"export:{fmt[name]}", "folder": folder,
-                            "options": opts}, name, lambda r: self._batch_report(name, r, folder))
+            self.run_batch(fs, f"export:{fmt[name]}", folder, opts, name)
         elif name in ("Word a PDF", "Excel a PDF", "PPT a PDF", "Imagen a PDF", "TXT a PDF", "HTML a PDF",
                       "Archivo a PDF"):
             filt = {"Word a PDF": "Word (*.doc *.docx *.odt *.rtf)", "Excel a PDF": "Excel (*.xls *.xlsx *.ods *.csv)",

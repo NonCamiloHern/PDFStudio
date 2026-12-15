@@ -917,3 +917,126 @@ class TextResultDialog(QDialog):
         row.addWidget(b)
         lay.addLayout(row)
         self.resize(520, 320)
+
+
+class BatchRunDialog(QDialog):
+    """Progreso de un lote: barra global, barra del archivo en curso, estado por archivo,
+    cancelación (conserva lo terminado y borra lo que quedó a medias) y resumen final."""
+
+    def __init__(self, title, files, folder, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QProgressBar
+        self.setWindowTitle(title)
+        self.files, self.folder = list(files), folder
+        self.task = None
+        self.results = []
+        self.state = "running"
+        lay = QVBoxLayout(self)
+        self.label = QLabel(f"0 de {len(files)} archivos")
+        lay.addWidget(self.label)
+        self.total = QProgressBar()
+        self.total.setRange(0, len(files))
+        self.total.setValue(0)
+        lay.addWidget(self.total)
+        self.current = QProgressBar()
+        self.current.setRange(0, 0)
+        self.current.setFormat("%p % del archivo en curso")
+        lay.addWidget(self.current)
+        self.list = QListWidget()
+        self.items = {}
+        for f in self.files:
+            it = QListWidgetItem("•  " + Path(f).name)
+            it.setToolTip(f)
+            self.list.addItem(it)
+            self.items.setdefault(f, []).append(it)
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.open_btn = QPushButton("Abrir carpeta")
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(self._open_folder)
+        row.addWidget(self.open_btn)
+        row.addStretch(1)
+        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn.clicked.connect(self.cancel)
+        row.addWidget(self.cancel_btn)
+        self.close_btn = QPushButton("Cerrar")
+        self.close_btn.setEnabled(False)
+        self.close_btn.clicked.connect(self.accept)
+        row.addWidget(self.close_btn)
+        lay.addLayout(row)
+        self.resize(520, 420)
+
+    def attach(self, task):
+        self.task = task
+        task.progress.connect(self._progress)
+        task.sub.connect(self._sub)
+        task.item.connect(self._item)
+        task.finished.connect(lambda res: self._end(res, "done"))
+        task.failed.connect(lambda msg: self._end(None, "canceled" if msg == "Cancelado" else "error", msg))
+
+    def _mark(self, f, text):
+        lst = self.items.get(f) or []
+        for it in lst:
+            if it.text().startswith(("•", "▶")):
+                it.setText(text + "  " + Path(f).name)
+                return it
+
+    def _progress(self, done, total, label):
+        self.total.setValue(done)
+        if label and done < total:
+            self.label.setText(f"Archivo {done + 1} de {total}: {Path(label).name}")
+            self._mark(label, "▶")
+            self.current.setRange(0, 0)
+
+    def _sub(self, done, total):
+        self.current.setRange(0, max(total, 1))
+        self.current.setValue(done)
+
+    def _item(self, it):
+        self.results.append(it)
+        for li in self.items.get(it["src"], []):
+            if li.text().startswith("▶"):
+                li.setText(("✔  " if it.get("ok") else "✖  ") + Path(it["src"]).name +
+                           ("" if it.get("ok") else f" — {it.get('error', '')}"))
+                break
+        self.total.setValue(len(self.results))
+
+    def cancel(self):
+        if self.task is not None and self.state == "running":
+            self.cancel_btn.setEnabled(False)
+            self.label.setText("Cancelando…")
+            self.task.cancel()
+        elif self.state != "running":
+            self.reject()
+
+    def _end(self, res, state, msg=""):
+        self.state = state
+        if res is not None and isinstance(res, list):
+            self.results = res
+        elif self.task is not None and self.task.partial:
+            self.results = list(self.task.partial)
+        ok = sum(1 for r in self.results if r.get("ok"))
+        bad = sum(1 for r in self.results if not r.get("ok"))
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.text().startswith(("•", "▶")):
+                it.setText("–  " + it.text()[3:] + (" (cancelado)" if state == "canceled" else ""))
+        head = {"done": "Terminado", "canceled": "Cancelado", "error": f"Error: {msg}"}[state]
+        self.label.setText(f"{head}: {ok} correctos, {bad} con errores, "
+                           f"{len(self.files) - ok - bad} sin procesar · {self.folder}")
+        self.current.setRange(0, 1)
+        self.current.setValue(1 if state == "done" else 0)
+        self.cancel_btn.setEnabled(False)
+        self.close_btn.setEnabled(True)
+        self.open_btn.setEnabled(bool(ok))
+
+    def _open_folder(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder))
+
+    def reject(self):
+        if self.state == "running":
+            self.cancel()
+            return
+        super().reject()

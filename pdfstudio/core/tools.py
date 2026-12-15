@@ -116,6 +116,11 @@ BATCH_OPS = {
 }
 
 
+# Operaciones con un único archivo de salida: se escriben en un temporal y se renombran.
+ATOMIC_OPS = {"compress", "ocr", "encrypt", "watermark", "number", "to_pdf",
+              *(f"export:{k}" for k in ("DOCX", "XLSX", "PPTX", "TXT", "RTF", "HTML", "XML"))}
+
+
 def output_name(src: str, folder: str, op: str):
     stem = Path(src).stem
     if op.startswith("export:"):
@@ -134,6 +139,26 @@ def run_op(op: str, src: str, out: str, opts: dict, progress=None):
         raise FileExistsError(f"Ya existe: {out}")
     if Path(out).resolve() == Path(src).resolve():
         raise ValueError("La salida no puede sobrescribir el original")
+    if op in ATOMIC_OPS:
+        # escribir en un temporal oculto y renombrar: cancelar nunca deja un archivo a medias
+        part = str(Path(out).with_name("." + Path(out).name + ".part" + Path(out).suffix))
+        try:
+            res = _run_op(op, src, part, opts, progress)
+            os.replace(part, out)
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
+        res = dict(res)
+        for k in ("out",):
+            if res.get(k) == part:
+                res[k] = out
+        if "files" in res:
+            res["files"] = [out if f == part else f for f in res["files"]]
+        return res
+    return _run_op(op, src, out, opts, progress)
+
+
+def _run_op(op: str, src: str, out: str, opts: dict, progress=None):
     if op == "compress":
         return compress(src, out, opts.get("level", "media"), progress)
     if op == "ocr":

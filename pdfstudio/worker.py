@@ -3,19 +3,67 @@
 Uso: python -m pdfstudio.worker '<json>'
 Protocolo por stdout (una línea por mensaje):
   PROGRESS <hecho> <total> <etiqueta>
+  SUB <hecho> <total>            (progreso dentro del archivo en curso)
+  ITEM <json>                    (resultado de cada archivo de un lote)
+  CANCELED <json>                (cancelado con SIGTERM: resultados parciales)
   RESULT <json>
   ERROR <mensaje>
 """
+import glob
 import json
+import os
+import signal
 import sys
 import traceback
 
 
+class Cancelled(BaseException):
+    pass
+
+
+_current: list = []    # [salida en curso, existía antes]
+
+
+_cancel = []
+
+
+def _on_term(*_a):
+    # Solo se marca: una excepción lanzada dentro de una llamada de C de MuPDF se perdería.
+    # Se comprueba en cada mensaje de progreso y entre archivos.
+    _cancel.append(1)
+
+
+def check_cancel():
+    if _cancel:
+        raise Cancelled()
+
+
+def _cleanup_current():
+    """Borra la salida a medio escribir del archivo en curso (y sus temporales .part)."""
+    if not _current:
+        return
+    out, existed = _current
+    d, name = os.path.split(out)
+    for f in glob.glob(os.path.join(glob.escape(d), "." + glob.escape(name) + ".part*")):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+    if not existed and os.path.isfile(out):
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+
+
 def main(argv=None):
     job = json.loads((argv or sys.argv)[1])
+    signal.signal(signal.SIGTERM, _on_term)
     from pdfstudio.core import tools
 
     def say(*parts):
+        if parts and parts[0] in ("PROGRESS", "SUB"):
+            check_cancel()
         print(*parts, flush=True)
 
     results = []
@@ -23,13 +71,27 @@ def main(argv=None):
     try:
         if kind == "batch":
             files, op, folder, opts = job["files"], job["op"], job["folder"], job.get("options", {})
-            for i, f in enumerate(files):
-                say("PROGRESS", i, len(files), json.dumps(f))
-                try:
-                    out = tools.output_name(f, folder, op)
-                    results.append({"src": f, "ok": True, **tools.run_op(op, f, out, opts)})
-                except Exception as e:  # seguir con el resto
-                    results.append({"src": f, "ok": False, "error": str(e)})
+            try:
+                for i, f in enumerate(files):
+                    say("PROGRESS", i, len(files), json.dumps(f))
+                    out = None
+                    try:
+                        out = tools.output_name(f, folder, op)
+                        _current[:] = [out, os.path.exists(out)]
+                        item = {"src": f, "ok": True, **tools.run_op(op, f, out, opts,
+                                                                     progress=lambda a, b: say("SUB", a, b))}
+                    except Cancelled:
+                        raise
+                    except Exception as e:  # seguir con el resto
+                        item = {"src": f, "ok": False, "error": str(e)}
+                    _current[:] = []
+                    results.append(item)
+                    check_cancel()
+                    say("ITEM", json.dumps(item))
+            except Cancelled:
+                _cleanup_current()
+                say("CANCELED", json.dumps(results))
+                return 0
             say("PROGRESS", len(files), len(files), '""')
         elif kind == "ocr":
             words = tools.ocr_pages(job["src"], job.get("pages"), job.get("language", "spa+eng"),
@@ -47,6 +109,9 @@ def main(argv=None):
         else:
             raise ValueError(kind)
         say("RESULT", json.dumps(results))
+    except Cancelled:
+        say("ERROR", json.dumps("Cancelado"))
+        return 1
     except Exception as e:
         traceback.print_exc(file=sys.stderr)
         say("ERROR", json.dumps(str(e)))

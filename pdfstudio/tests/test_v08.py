@@ -472,3 +472,74 @@ def test_compare_gui(win, tmp_path):
     ndw = win.dw
     assert ndw.compare_result["changes"] >= 2 and ndw.document.name.startswith("Comparación")
     assert "Similitud" in ndw.document.page(0).get_text()
+
+
+# ------------------------------------------------------------------ lotes
+def _many(tmp_path, n=6, pages=3, scanned=False):
+    files = []
+    for k in range(n):
+        d = pymupdf.open()
+        for i in range(pages):
+            pg = d.new_page()
+            pg.insert_text((72, 72), f"Documento {k} página {i}", fontsize=14)
+            if scanned:
+                png = pg.get_pixmap(dpi=100).tobytes("png")
+                d.delete_page(-1)
+                d.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), stream=png)
+        f = tmp_path / f"doc{k}.pdf"
+        d.save(f)
+        files.append(str(f))
+    return files
+
+
+def test_worker_batch_cancel_sigterm(tmp_path):
+    import json, signal, subprocess, sys, time
+    files = _many(tmp_path, 8, scanned=True)
+    out = tmp_path / "out"
+    out.mkdir()
+    job = {"kind": "batch", "files": files, "op": "ocr", "folder": str(out), "options": {"dpi": 300}}
+    root = Path(__file__).resolve().parents[2]
+    p = subprocess.Popen([sys.executable, "-m", "pdfstudio.worker", json.dumps(job)], stdout=subprocess.PIPE,
+                         text=True, cwd=root)
+    lines = []
+    for line in p.stdout:
+        lines.append(line.strip())
+        if line.startswith("ITEM"):
+            time.sleep(.3)           # ya está con el siguiente archivo
+            p.send_signal(signal.SIGTERM)
+            break
+    rest = p.communicate(timeout=30)[0].strip().splitlines()
+    lines += rest
+    assert p.returncode == 0
+    canceled = [l for l in lines if l.startswith("CANCELED ")]
+    assert canceled, lines[-3:]
+    done = json.loads(canceled[0][9:])
+    assert 1 <= len(done) < len(files) and all(r["ok"] for r in done)
+    produced = sorted(x.name for x in out.iterdir())
+    assert produced == sorted(Path(r["out"]).name for r in done)      # sin archivos a medias ni .part
+    assert any(l.startswith("SUB ") for l in lines)
+
+
+def test_batch_dialog_progress_and_cancel(win, tmp_path):
+    files = _many(tmp_path, 3)
+    out = tmp_path / "o"
+    out.mkdir()
+    dlg = win.run_batch(files, "compress", str(out), {}, "Lote", modal=False)
+    assert wait_until(lambda: dlg.state != "running", 30000)
+    assert dlg.state == "done" and len(dlg.results) == 3 and dlg.close_btn.isEnabled()
+    assert all(dlg.list.item(i).text().startswith("✔") for i in range(3))
+    dlg.accept()
+    # cancelación en mitad del lote
+    (tmp_path / "x").mkdir()
+    many = _many(tmp_path / "x", 10, scanned=True)
+    out2 = tmp_path / "o2"
+    out2.mkdir()
+    dlg = win.run_batch(many, "ocr", str(out2), {"dpi": 300}, "Lote OCR", modal=False)
+    assert wait_until(lambda: len(dlg.results) >= 1, 30000)
+    dlg.cancel()
+    assert wait_until(lambda: dlg.state != "running", 10000)
+    assert dlg.state == "canceled" and 1 <= len(dlg.results) < 10
+    assert "Cancelado" in dlg.label.text()
+    assert sorted(x.name for x in out2.iterdir()) == sorted(Path(r["out"]).name for r in dlg.results)
+    assert any("(cancelado)" in dlg.list.item(i).text() for i in range(10))
+    dlg.accept()

@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Task(QObject):
     progress = Signal(int, int, str)
-    finished = Signal(object)   # resultado
+    sub = Signal(int, int)       # progreso dentro del elemento en curso
+    item = Signal(object)        # resultado de cada archivo de un lote
+    finished = Signal(object)    # resultado
     failed = Signal(str)
 
     def __init__(self, job: dict, parent=None, title="Procesando", label="Trabajando…", dialog_parent=None):
@@ -33,6 +35,7 @@ class Task(QObject):
         self._buf = b""
         self._result = None
         self._error = None
+        self.partial = []           # resultados recibidos (también si se cancela)
         self.dialog = None
         if dialog_parent is not None:
             self.dialog = QProgressDialog(label, "Cancelar", 0, 0, dialog_parent)
@@ -47,9 +50,20 @@ class Task(QObject):
         return self
 
     def cancel(self):
+        """Cancela: SIGTERM (el proceso borra la salida a medias e informa de lo hecho) y,
+        si no termina en 4 s, SIGKILL."""
         if self.proc.state() != QProcess.NotRunning:
             self._error = "Cancelado"
-            self.proc.kill()
+            self.proc.terminate()
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(4000, self._kill)
+
+    def _kill(self):
+        try:
+            if self.proc.state() != QProcess.NotRunning:
+                self.proc.kill()
+        except RuntimeError:
+            pass
 
     def _read(self):
         self._buf += bytes(self.proc.readAllStandardOutput())
@@ -66,6 +80,16 @@ class Task(QObject):
                     if label:
                         self.dialog.setLabelText(Path(label).name)
                 self.progress.emit(done, total, label)
+            elif line.startswith("SUB "):
+                parts = line.split(" ")
+                self.sub.emit(int(parts[1]), int(parts[2]))
+            elif line.startswith("ITEM "):
+                it = json.loads(line[5:])
+                self.partial.append(it)
+                self.item.emit(it)
+            elif line.startswith("CANCELED "):
+                self.partial = json.loads(line[9:])
+                self._error = "Cancelado"
             elif line.startswith("RESULT "):
                 self._result = json.loads(line[7:])
             elif line.startswith("ERROR "):
