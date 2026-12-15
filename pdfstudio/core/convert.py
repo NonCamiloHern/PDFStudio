@@ -385,7 +385,103 @@ def _page_without_text(doc, pno):
     return p, has
 
 
+_FONT_CACHE: dict = {}
+
+
+def _measure_font(fontname, flags):
+    """Fuente del sistema que usará la presentación (fc-match) para medir anchos."""
+    from .textedit import family_of, font_style, system_font
+    b, i = font_style(fontname, flags)
+    fam = family_of(fontname)
+    key = (fam, b, i)
+    if key not in _FONT_CACHE:
+        f = None
+        path, _ = system_font(fam, b, i)
+        if path:
+            try:
+                f = pymupdf.Font(fontfile=path)
+            except Exception:
+                f = None
+        _FONT_CACHE[key] = f or pymupdf.Font("helv")
+    return _FONT_CACHE[key], fam, b, i
+
+
+def _segments(b):
+    """Divide un bloque en grupos de líneas que van juntos en un cuadro. Si alguna línea tiene
+    huecos grandes entre tramos (columnas alineadas con espacios/tabuladores), cada tramo
+    separado se coloca en su propio cuadro para conservar su posición."""
+    lines = [ln for ln in b["lines"] if any(s["text"].strip() for s in ln["spans"])]
+    if not lines:
+        return []
+    out, split = [], False
+    pieces = []
+    for ln in lines:
+        cur = []
+        for s in ln["spans"]:
+            if not s["text"]:
+                continue
+            if cur and s["bbox"][0] - cur[-1]["bbox"][2] > s["size"] * 1.5:
+                split = True
+                pieces.append({"dir": ln["dir"], "spans": cur, "bbox": _union(cur)})
+                cur = []
+            cur.append(s)
+        if cur:
+            pieces.append({"dir": ln["dir"], "spans": cur, "bbox": _union(cur)})
+    if split:
+        return [[p] for p in pieces]
+    # interlineado irregular (espacio entre párrafos, superíndices): cuadros separados para que
+    # el interlineado exacto no acumule desplazamientos
+    import math
+    if len(lines) > 2:
+        o = [ln["spans"][0]["origin"] for ln in lines]
+        gaps = [_line_gap(lines[k], lines[k + 1]) for k in range(len(o) - 1)]
+        med = sorted(gaps)[len(gaps) // 2]
+        cur = [lines[0]]
+        for k, g in enumerate(gaps):
+            if g > med * 1.15:
+                out.append(cur)
+                cur = []
+            cur.append(lines[k + 1])
+        out.append(cur)
+        return out
+    out.append(lines)
+    return out
+
+
+def _line_gap(a, b):
+    """Distancia entre líneas base, perpendicular a la dirección del texto."""
+    (x1, y1), (x2, y2) = a["spans"][0]["origin"], b["spans"][0]["origin"]
+    dx, dy = a["dir"]
+    return abs((x2 - x1) * dy - (y2 - y1) * dx)
+
+
+def _union(spans):
+    r = pymupdf.Rect(spans[0]["bbox"])
+    for s in spans[1:]:
+        r |= s["bbox"]
+    return tuple(r)
+
+
+def _alignment(lines, r):
+    """Alineación de un párrafo multilínea: centrado o a la derecha si los centros o los bordes
+    derechos coinciden y los izquierdos no; si no, sangría por línea respecto al cuadro."""
+    from pptx.enum.text import PP_ALIGN
+    x0s = [ln["bbox"][0] for ln in lines]
+    x1s = [ln["bbox"][2] for ln in lines]
+    cs = [(a + b) / 2 for a, b in zip(x0s, x1s)]
+    if max(x0s) - min(x0s) > 2:
+        if max(cs) - min(cs) < 2:
+            return PP_ALIGN.CENTER, None
+        if max(x1s) - min(x1s) < 2:
+            return PP_ALIGN.RIGHT, None
+    return None, [x - r.x0 for x in x0s]
+
+
 def _pptx_text(slide, page, scale, ox, oy):
+    """Cuadros de texto editables. Para evitar solapamientos: interlineado exacto igual al
+    del PDF, tramos separados por huecos en cuadros propios y, si la fuente sustituta es más
+    ancha que la original, reducción del tamaño hasta que cada línea quepa en su anchura."""
+    import math
     from pptx.dml.color import RGBColor
     from pptx.enum.text import MSO_AUTO_SIZE
     from pptx.util import Emu, Pt
@@ -394,44 +490,76 @@ def _pptx_text(slide, page, scale, ox, oy):
     for b in _ordered_blocks(page):
         if b.get("type") != 0 or not b.get("lines"):
             continue
-        r = pymupdf.Rect(b["bbox"]) * mat
-        d0 = b["lines"][0]["dir"]
-        if abs(d0[1]) > .2:          # texto girado: un cuadro girado por bloque
-            rot = -__import__("math").degrees(__import__("math").atan2(d0[1], d0[0]))
-        else:
-            rot = 0
-        w, h = r.width, r.height
-        if rot and abs(abs(rot) - 90) < 10:
-            w, h = h, w
-        cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
-        box = slide.shapes.add_textbox(Emu(int(ox + (cx - w / 2) * emu)), Emu(int(oy + (cy - h / 2) * emu)),
-                                       Emu(int(w * emu)), Emu(int(h * emu)))
-        box.rotation = rot
-        tf = box.text_frame
-        tf.word_wrap = False
-        tf.auto_size = MSO_AUTO_SIZE.NONE
-        for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
-            setattr(tf, m, 0)
-        for li, ln in enumerate(b["lines"]):
-            par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
-            par.line_spacing = 1.0
-            for s in ln["spans"]:
-                if not s["text"]:
-                    continue
-                run = par.add_run()
-                run.text = _xml_safe(s["text"])
-                f = run.font
-                f.size = Pt(max(1, round(s["size"] * scale * 2) / 2))
-                f.bold = bool(s["flags"] & 16) or "Bold" in s["font"]
-                f.italic = bool(s["flags"] & 2) or "Italic" in s["font"]
-                fam = s["font"].split("+")[-1].split("-")[0].split(",")[0]
-                if fam:
-                    f.name = fam
-                c = s["color"]
-                f.color.rgb = RGBColor(c >> 16 & 255, c >> 8 & 255, c & 255)
+        for lines in _segments(b):
+            r = pymupdf.Rect(lines[0]["bbox"])
+            for ln in lines[1:]:
+                r |= ln["bbox"]
+            d0 = lines[0]["dir"]
+            rot = -math.degrees(math.atan2(d0[1], d0[0])) if abs(d0[1]) > .2 else 0
+            # anchura disponible por línea (a lo largo de su dirección) frente a la medida real
+            shrink = 1.0
+            for ln in lines:
+                lb = pymupdf.Rect(ln["bbox"])
+                avail = lb.width if not rot else (lb.height if abs(abs(rot) - 90) < 10 else
+                                                   math.hypot(lb.width, lb.height))
+                need = 0.0
+                for s in ln["spans"]:
+                    f, *_ = _measure_font(s["font"], s["flags"])
+                    need += f.text_length(s["text"], s["size"])
+                if need > avail * 1.01 and avail > 0:
+                    shrink = min(shrink, avail / need)
+            shrink = max(shrink, .6)
+            rr = r * mat
+            w, h = rr.width, rr.height
+            if rot and abs(abs(rot) - 90) < 10:
+                w, h = h, w
+            # interlineado: distancia entre líneas base del PDF
+            bases = [ln["spans"][0]["origin"] for ln in lines]
+            if len(lines) > 1:
+                gaps = sorted(_line_gap(lines[k], lines[k + 1]) for k in range(len(bases) - 1))
+                pitch = gaps[len(gaps) // 2]
+            else:
+                pitch = max(s["size"] for s in lines[0]["spans"]) * 1.17
+            h = max(h, pitch * len(lines))
+            cx, cy = (rr.x0 + rr.x1) / 2, (rr.y0 + rr.y1) / 2
+            if rot:
+                x0, y0 = cx - w / 2, cy - h / 2
+            else:                  # anclado arriba: un cuadro más alto crece hacia abajo
+                x0, y0 = rr.x0, rr.y0
+            box = slide.shapes.add_textbox(Emu(int(ox + x0 * emu)), Emu(int(oy + y0 * emu)),
+                                           Emu(int(w * emu * 1.02 + 1)), Emu(int(h * emu)))
+            box.rotation = rot
+            tf = box.text_frame
+            tf.word_wrap = False
+            tf.auto_size = MSO_AUTO_SIZE.NONE
+            for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
+                setattr(tf, m, 0)
+            align, indents = _alignment(lines, r) if not rot and len(lines) > 1 else (None, None)
+            for li, ln in enumerate(lines):
+                par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
+                par.line_spacing = Pt(max(1, pitch * scale))
+                if align is not None:
+                    par.alignment = align
+                elif indents and indents[li] > .5:
+                    par._p.get_or_add_pPr().set("marL", str(int(indents[li] * emu)))
+                par.space_before = Pt(0)
+                par.space_after = Pt(0)
+                for s in ln["spans"]:
+                    if not s["text"]:
+                        continue
+                    run = par.add_run()
+                    run.text = _xml_safe(s["text"])
+                    f = run.font
+                    _mf, fam, bold, italic = _measure_font(s["font"], s["flags"])
+                    f.size = Pt(max(1, round(s["size"] * scale * shrink * 2) / 2))
+                    f.bold = bold
+                    f.italic = italic
+                    if fam and fam != "Sans":
+                        f.name = fam
+                    c = s["color"]
+                    f.color.rgb = RGBColor(c >> 16 & 255, c >> 8 & 255, c & 255)
 
 
-# ------------------------------------------------------------------ hacia PDF
 def to_pdf(src: str, out: str):
     """Convierte imagen/texto/documento ofimático a PDF."""
     ext = Path(src).suffix.lower()

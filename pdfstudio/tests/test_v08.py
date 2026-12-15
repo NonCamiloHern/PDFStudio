@@ -369,3 +369,53 @@ def test_image_edit_replace_extract(win, sample, tmp_path):
     dw.document.save(str(tmp_path / "sin.pdf"))
     with pymupdf.open(tmp_path / "sin.pdf") as d:
         assert d[0].get_images() == []
+
+
+# ------------------------------------------------- PowerPoint sin solapamientos
+@pytest.mark.skipif(not __import__("shutil").which("soffice"), reason="requiere LibreOffice")
+def test_pptx_no_overlaps_rendered(tmp_path):
+    """PDF → PPTX → (LibreOffice) PDF: las líneas no se solapan y quedan en su sitio aunque la
+    fuente original (Trebuchet) no esté instalada, con encabezado centrado e interlineado
+    distinto del predeterminado."""
+    from pdfstudio.core import convert
+    d = pymupdf.open()
+    p = d.new_page()
+    font = pymupdf.Font("tiro")
+    for i, t in enumerate(["Sociedad de Medicina Interna", "Capítulo de Urgencias", "Protocolos clínicos"]):
+        w = font.text_length(t, 12)
+        p.insert_text(((595 - w) / 2, 50 + i * 14), t, fontsize=12, fontname="tiro")
+    body = ("La cetoacidosis diabética es una complicación aguda que requiere tratamiento inmediato con "
+            "líquidos, insulina y reposición de potasio según los controles seriados. ") * 4
+    p.insert_textbox(pymupdf.Rect(60, 110, 300, 400), body, fontsize=10, lineheight=1.05)
+    p.insert_textbox(pymupdf.Rect(310, 110, 550, 400), body, fontsize=10, lineheight=1.6)
+    for i in range(4):
+        p.insert_text((60, 450 + i * 14), f"Glucosa {150 + 50 * i} mg/dL", fontsize=10)
+        p.insert_text((300, 450 + i * 14), f"{5 * (i + 1)} unidades", fontsize=10)
+    src = tmp_path / "s.pdf"
+    d.save(src)
+    out = str(tmp_path / "s.pptx")
+    convert.to_pptx(pymupdf.open(src), out, pages=[0])
+    pdf = str(tmp_path / "r.pdf")
+    convert.to_pdf(out, pdf)
+    rp = pymupdf.open(pdf)[0]
+    sc = rp.rect.width / 595
+    lines = [(pymupdf.Rect(l["bbox"]), "".join(s["text"] for s in l["spans"]).strip())
+             for b in rp.get_text("dict")["blocks"] for l in b.get("lines", [])]
+    lines = [(r, t) for r, t in lines if t]
+    for k, (a, ta) in enumerate(lines):
+        core_a = pymupdf.Rect(a.x0, a.y0 + a.height * .3, a.x1, a.y1 - a.height * .3)
+        for b, tb in lines[k + 1:]:
+            core_b = pymupdf.Rect(b.x0, b.y0 + b.height * .3, b.x1, b.y1 - b.height * .3)
+            assert not core_a.intersects(core_b), (ta, tb)
+    orig = {}
+    for b in d[0].get_text("dict")["blocks"]:
+        for l in b.get("lines", []):
+            orig.setdefault("".join(s["text"] for s in l["spans"]).strip(), []).append(pymupdf.Rect(l["bbox"]) * sc)
+    for r, t in lines:
+        if t in orig:          # cada línea cerca de su posición original (≤ 4 pt en vertical)
+            o = min(orig[t], key=lambda o: abs(o.x0 - r.x0) + abs(o.y0 - r.y0))
+            assert abs((r.y0 + r.y1) / 2 - (o.y0 + o.y1) / 2) < 4 * sc + 1, t
+            assert r.x1 <= o.x1 + 6, t     # no desborda hacia la derecha
+    # el encabezado centrado sigue centrado
+    head = [r for r, t in lines if t.startswith("Capítulo")][0]
+    assert abs((head.x0 + head.x1) / 2 - rp.rect.width / 2) < 4
