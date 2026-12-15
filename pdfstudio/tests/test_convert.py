@@ -71,3 +71,57 @@ def test_ocr_worker(tmp_path):
     out = tools.ocr_file(str(src), str(tmp_path / "ocr.pdf"))
     with pymupdf.open(out["out"]) as r:
         assert r[0].search_for("óptico") or r[0].search_for("Reconocimiento")
+
+
+def _complex_pdf(path):
+    """Dos columnas, texto vertical, tabla con texto alrededor y caracteres de control."""
+    d = pymupdf.open()
+    p = d.new_page()
+    left = " ".join(f"izquierda{i}" for i in range(40))
+    right = " ".join(f"derecha{i}" for i in range(40))
+    p.insert_textbox(pymupdf.Rect(50, 60, 280, 400), left, fontsize=10)
+    p.insert_textbox(pymupdf.Rect(310, 60, 545, 400), right, fontsize=10)
+    p.insert_text((40, 780), "Texto vertical lateral", rotate=90, fontsize=9)
+    p.insert_text((50, 430), "Antes de la tabla", fontsize=11)
+    y = 450
+    for r in range(4):
+        for c in range(3):
+            rect = pymupdf.Rect(50 + c * 120, y + r * 22, 170 + c * 120, y + 22 + r * 22)
+            p.draw_rect(rect, color=(0, 0, 0), width=.8)
+            p.insert_text(rect.tl + (4, 15), f"c{r}{c}" if r else f"Col{c}", fontsize=10)
+    p.insert_text((50, 560), "Despues de la tabla", fontsize=11)
+    p.insert_text((50, 600), "Control\x01\x07 raro =SUMA(A1)", fontsize=11)
+    d.save(path)
+    return str(path)
+
+
+def test_conversion_fidelity_complex(tmp_path):
+    src = _complex_pdf(tmp_path / "c.pdf")
+    with pymupdf.open(src) as d:
+        # TXT: columnas completas en orden y texto vertical sin mezclar
+        convert.export(d, "TXT", str(tmp_path / "o.txt"))
+        txt = (tmp_path / "o.txt").read_text(encoding="utf-8")
+        assert txt.index("izquierda39") < txt.index("derecha0")
+        assert "Texto vertical lateral" in txt
+        # DOCX y XLSX no fallan con caracteres de control
+        convert.export(d, "DOCX", str(tmp_path / "o.docx"))
+        convert.export(d, "XLSX", str(tmp_path / "o.xlsx"))
+        convert.export(d, "PPTX", str(tmp_path / "o.pptx"))
+    from docx import Document
+    body = "\n".join(p.text for p in Document(tmp_path / "o.docx").paragraphs)
+    assert body.index("izquierda39") < body.index("derecha0") and "Control raro" in body
+    # XLSX: la tabla y el texto alrededor, en orden; sin fórmulas inyectadas
+    import openpyxl
+    ws = openpyxl.load_workbook(tmp_path / "o.xlsx").active
+    vals = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+    flat = " ".join(vals)
+    assert flat.index("Antes de la tabla") < flat.index("Col0") < flat.index("c32") < flat.index("Despues")
+    assert not any(v.startswith("=") for v in vals) and "=SUMA(A1)" in flat
+    # PPTX: texto editable (no solo una imagen) con fondo
+    import pptx
+    s = pptx.Presentation(tmp_path / "o.pptx").slides[0]
+    texts = " ".join(sh.text_frame.text for sh in s.shapes if sh.has_text_frame)
+    assert "izquierda39" in texts and "c32" in texts and "Texto vertical lateral" in texts
+    assert any(sh.shape_type == 13 for sh in s.shapes)          # imagen de fondo
+    rot = [sh.rotation for sh in s.shapes if sh.has_text_frame and "vertical" in sh.text_frame.text]
+    assert rot and abs(abs(rot[0]) - 90) < 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import io
+import re
 import shutil
 import subprocess
 import tempfile
@@ -75,10 +76,33 @@ def to_images(doc, out, fmt="PNG", dpi=150, progress=None, pages=None):
 def to_txt(doc, out, progress=None, pages=None):
     parts = []
     for i, pno in enumerate(pages):
-        parts.append(doc[pno].get_text("text", sort=True))
+        blocks = [b for b in _ordered_blocks(doc[pno]) if b.get("type") == 0]
+        parts.append("\n\n".join("\n".join(_block_lines(b)) for b in blocks) + "\n")
         _progress(progress, i + 1, len(pages))
     Path(out).write_text("\n\f".join(parts), encoding="utf-8")
     return out
+
+
+_BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_safe(t):
+    """Quita caracteres de control y sustitutos sueltos (prohibidos en XML de Office)."""
+    return _BAD_XML.sub("", t) if t else t
+
+
+def _ordered_blocks(page, flags=None):
+    """Bloques de get_text("dict") en orden de lectura (columnas, vertical),
+    con el mismo algoritmo que la exportación Markdown."""
+    from .markdown import Item, reading_order
+    flags = pymupdf.TEXTFLAGS_DICT if flags is None else flags
+    blocks = page.get_text("dict", flags=flags)["blocks"]
+    items = [Item("text", pymupdf.Rect(b["bbox"]), order=i) for i, b in enumerate(blocks)]
+    return [blocks[it.order] for it in reading_order(items)]
+
+
+def _block_lines(b):
+    return ["".join(s["text"] for s in ln["spans"]) for ln in b.get("lines", [])]
 
 
 def _rtf_escape(t):
@@ -104,7 +128,7 @@ def to_rtf(doc, out, progress=None, pages=None):
     for i, pno in enumerate(pages):
         if i:
             body.append("\\page\n")
-        for b in doc[pno].get_text("dict", sort=True)["blocks"]:
+        for b in _ordered_blocks(doc[pno]):
             if b.get("type") != 0:
                 continue
             body.append("\\pard ")
@@ -191,20 +215,25 @@ def to_docx(doc, out, progress=None, pages=None):
         items = []
         for t in tables:
             items.append((t.bbox[1], "table", t))
-        d = page.get_text("dict", sort=True, flags=pymupdf.TEXTFLAGS_DICT | pymupdf.TEXT_PRESERVE_IMAGES)
-        for b in d["blocks"]:
+        from .markdown import Item, reading_order
+        blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT | pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]
+        for b in blocks:
             r = pymupdf.Rect(b["bbox"])
             if any(r.intersects(t) and (r & t).get_area() > r.get_area() * .5 for t in tboxes):
                 continue
             items.append((b["bbox"][1], "block", b))
-        for _, kind, obj in sorted(items, key=lambda x: x[0]):
+        # Orden de lectura (columnas) común a tablas, imágenes y texto
+        its = [Item("table" if k == "table" else "text", pymupdf.Rect(o.bbox if k == "table" else o["bbox"]), order=n)
+               for n, (_, k, o) in enumerate(items)]
+        for it in reading_order(its):
+            _, kind, obj = items[it.order]
             if kind == "table":
                 data = obj.extract()
                 tab = w.add_table(rows=len(data), cols=max(len(r) for r in data))
                 tab.style = "Table Grid"
                 for ri, row in enumerate(data):
                     for ci, cell in enumerate(row):
-                        tab.cell(ri, ci).text = (cell or "").strip()
+                        tab.cell(ri, ci).text = _xml_safe((cell or "").strip())
                 continue
             b = obj
             if b.get("type") == 1:
@@ -223,7 +252,7 @@ def to_docx(doc, out, progress=None, pages=None):
             p.paragraph_format.space_after = Pt(4)
             for li, line in enumerate(b["lines"]):
                 for s in line["spans"]:
-                    run = p.add_run(s["text"])
+                    run = p.add_run(_xml_safe(s["text"]))
                     run.font.size = Pt(round(s["size"] * 2) / 2)
                     run.bold = bool(s["flags"] & 16) or "Bold" in s["font"]
                     run.italic = bool(s["flags"] & 2) or "Italic" in s["font"]
@@ -253,20 +282,22 @@ def to_xlsx(doc, out, progress=None, pages=None):
         except Exception:
             tables = []
         ws = wb.create_sheet(f"Página {pno + 1}"[:31])
-        if tables:
-            row = 1
-            for t in tables:
-                for r in t.extract():
-                    for c, v in enumerate(r, 1):
-                        cell = ws.cell(row=row, column=c, value=_num(v))
-                    row += 1
-                row += 1
-            for c in ws[1]:
-                c.font = Font(bold=True)
-        else:
-            # Sin tablas: una fila por línea, columnas por huecos grandes.
-            for line in _lines_as_columns(page):
-                ws.append([_num(x) for x in line])
+        # Tablas (cabecera en negrita) y el resto del texto (una fila por línea,
+        # columnas por huecos grandes), en el orden vertical de la página.
+        tboxes = [pymupdf.Rect(t.bbox) for t in tables]
+        rows = [(y, "line", cols) for y, cols in _lines_as_columns(page, exclude=tboxes, with_y=True)]
+        rows += [(t.bbox[1], "table", t) for t in tables]
+        for _, kind, obj in sorted(rows, key=lambda r: r[0]):
+            if kind == "line":
+                ws.append([_num(x) for x in obj])
+                continue
+            first = True
+            for r in obj.extract():
+                ws.append([_num(v) for v in r])
+                if first:
+                    for c in ws[ws.max_row]:
+                        c.font = Font(bold=True)
+                    first = False
         _progress(progress, i + 1, len(pages))
     wb.save(out)
     return out
@@ -275,7 +306,9 @@ def to_xlsx(doc, out, progress=None, pages=None):
 def _num(v):
     if v is None:
         return None
-    s = str(v).strip()
+    s = _xml_safe(str(v)).strip()
+    if s.startswith("="):
+        s = "'" + s          # nunca fórmulas desde el texto del PDF
     try:
         t = s.replace(".", "").replace(",", ".") if s.count(",") == 1 and s.replace(",", "").replace(".", "").isdigit() else s
         return int(t) if t.lstrip("-").isdigit() else float(t)
@@ -283,8 +316,9 @@ def _num(v):
         return s
 
 
-def _lines_as_columns(page):
-    words = page.get_text("words", sort=True)
+def _lines_as_columns(page, exclude=(), with_y=False):
+    words = [w for w in page.get_text("words", sort=True)
+             if not any(pymupdf.Rect(w[:4]).intersects(t) for t in exclude)]
     rows = []
     for w in words:
         if rows and abs(rows[-1][0] - w[3]) < 3:
@@ -301,7 +335,7 @@ def _lines_as_columns(page):
             cur.append(w[4])
             last = w[2]
         cols.append(" ".join(cur))
-        out.append(cols)
+        out.append((min(w[1] for w in ws), cols) if with_y else cols)
     return out
 
 
@@ -316,16 +350,85 @@ def to_pptx(doc, out, progress=None, pages=None):
     for i, pno in enumerate(pages):
         page = doc[pno]
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        pix = page.get_pixmap(dpi=150, alpha=False)
-        ratio = min(prs.slide_width / pix.width, prs.slide_height / pix.height)
-        w, h = int(pix.width * ratio), int(pix.height * ratio)
-        slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), (prs.slide_width - w) // 2,
-                                 (prs.slide_height - h) // 2, width=w, height=h)
-        # Texto de la página en las notas para que sea buscable/editable.
-        slide.notes_slide.notes_text_frame.text = page.get_text("text", sort=True)
+        # Fondo: la página sin texto (gráficos e imágenes intactos); encima,
+        # cuadros de texto editables con fuente, tamaño, color y estilo.
+        bg, k = _page_without_text(doc, pno)
+        sx = prs.slide_width / (page.rect.width * 12700)
+        sy = prs.slide_height / (page.rect.height * 12700)
+        scale = min(sx, sy)
+        ox = int((prs.slide_width - page.rect.width * 12700 * scale) / 2)
+        oy = int((prs.slide_height - page.rect.height * 12700 * scale) / 2)
+        pix = bg.get_pixmap(dpi=150, alpha=False)
+        slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), ox, oy,
+                                 width=int(page.rect.width * 12700 * scale),
+                                 height=int(page.rect.height * 12700 * scale))
+        bg.parent.close()
+        if k:
+            _pptx_text(slide, page, scale, ox, oy)
+        slide.notes_slide.notes_text_frame.text = _xml_safe(
+            "\n\n".join("\n".join(_block_lines(b)) for b in _ordered_blocks(page) if b.get("type") == 0))
         _progress(progress, i + 1, len(pages))
     prs.save(out)
     return out
+
+
+def _page_without_text(doc, pno):
+    """Copia de la página sin texto (para usarla de fondo). Devuelve (página, hubo_texto)."""
+    tmp = pymupdf.open()
+    tmp.insert_pdf(doc, from_page=pno, to_page=pno)
+    p = tmp[0]
+    has = bool(p.get_text("words"))
+    if has:
+        p.add_redact_annot(p.rect)
+        p.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    return p, has
+
+
+def _pptx_text(slide, page, scale, ox, oy):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_AUTO_SIZE
+    from pptx.util import Emu, Pt
+    emu = 12700 * scale
+    mat = page.rotation_matrix
+    for b in _ordered_blocks(page):
+        if b.get("type") != 0 or not b.get("lines"):
+            continue
+        r = pymupdf.Rect(b["bbox"]) * mat
+        d0 = b["lines"][0]["dir"]
+        if abs(d0[1]) > .2:          # texto girado: un cuadro girado por bloque
+            rot = -__import__("math").degrees(__import__("math").atan2(d0[1], d0[0]))
+        else:
+            rot = 0
+        w, h = r.width, r.height
+        if rot and abs(abs(rot) - 90) < 10:
+            w, h = h, w
+        cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+        box = slide.shapes.add_textbox(Emu(int(ox + (cx - w / 2) * emu)), Emu(int(oy + (cy - h / 2) * emu)),
+                                       Emu(int(w * emu)), Emu(int(h * emu)))
+        box.rotation = rot
+        tf = box.text_frame
+        tf.word_wrap = False
+        tf.auto_size = MSO_AUTO_SIZE.NONE
+        for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
+            setattr(tf, m, 0)
+        for li, ln in enumerate(b["lines"]):
+            par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
+            par.line_spacing = 1.0
+            for s in ln["spans"]:
+                if not s["text"]:
+                    continue
+                run = par.add_run()
+                run.text = _xml_safe(s["text"])
+                f = run.font
+                f.size = Pt(max(1, round(s["size"] * scale * 2) / 2))
+                f.bold = bool(s["flags"] & 16) or "Bold" in s["font"]
+                f.italic = bool(s["flags"] & 2) or "Italic" in s["font"]
+                fam = s["font"].split("+")[-1].split("-")[0].split(",")[0]
+                if fam:
+                    f.name = fam
+                c = s["color"]
+                f.color.rgb = RGBColor(c >> 16 & 255, c >> 8 & 255, c & 255)
 
 
 # ------------------------------------------------------------------ hacia PDF
