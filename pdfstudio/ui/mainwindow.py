@@ -458,7 +458,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(self._tbtn("plus", "Acercar (Ctrl++)", lambda: self.zoom_by(1.2)))
         self.zoom_box = QComboBox()
         self.zoom_box.setEditable(True)
-        self.zoom_box.setFixedWidth(118)
+        self.zoom_box.setFixedWidth(132)
         self.zoom_box.addItems(["Ajustar ancho", "Ajustar página", "50%", "75%", "100%", "125%", "150%", "200%",
                                 "300%", "400%"])
         self.zoom_box.activated.connect(self._zoom_box)

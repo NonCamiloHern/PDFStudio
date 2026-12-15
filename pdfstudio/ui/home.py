@@ -304,6 +304,8 @@ class HomePage(QWidget):
         self.tabs.setObjectName("Segments")
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setElideMode(Qt.ElideNone)
         seg_row.addWidget(self.tabs)
         seg_row.addStretch()
         al.addLayout(seg_row)

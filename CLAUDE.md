@@ -22,7 +22,10 @@ Estado y pendientes: **ROADMAP.md** (leer antes de trabajar; actualizar al cerra
 ## Arquitectura (pdfstudio/)
 - `core/` sin Qt: `document.py` (historial, guardado atómico, recuperación), `ops.py` (anotaciones,
   páginas, formularios, imágenes, redacción, marcadores, OCR-capa), `textedit.py` (edición de
-  párrafos y fuentes), `convert.py`, `tools.py` (compresión/OCR/cifrado/lotes), `compat.py`.
+  párrafos con estilos mixtos y texto girado; maquetación propia `layout`), `convert.py`
+  (Office/texto/imágenes; usa el orden de lectura de `markdown.reading_order`), `markdown.py`
+  (PDF→Markdown: orden XY, encabezados, tablas validadas, OCR, división), `tools.py`
+  (compresión/OCR/cifrado/lotes), `compat.py`.
 - `worker.py`: proceso aparte para OCR, conversiones y lotes (protocolo PROGRESS/RESULT/ERROR).
 - `ui/`: `mainwindow.py` (barra superior, cinta, barra inferior, acciones), `docview.py`
   (controlador por documento), `viewer.py` (visor virtualizado), `render.py` (render bajo demanda
@@ -34,6 +37,11 @@ Estado y pendientes: **ROADMAP.md** (leer antes de trabajar; actualizar al cerra
   Fuera de una operación el journal lanza «Can't alter an object other than in an operation».
 - En el journal NO usar: `Document.set_toc` (usar `ops.write_toc`), `Document.new_page`
   (usar `compat.new_page`), `insert_pdf`. `get_textpage` está parcheado para no tocar la rotación.
+- Tras deshacer, MuPDF conserva cachés de recursos (fuentes, imágenes, espacios de color): la
+  siguiente `edit()` se hace sobre una copia (`_edit_rebased`, marca `doc._ps_stale`). Tras
+  undo/redo de journal se llama a `init_doc()` (metadatos y esquema cacheados por PyMuPDF).
+- No usar `get_text(sort=True)` para exportar: mezcla líneas de texto vertical y columnas; usar
+  `convert._ordered_blocks` / `markdown.reading_order`.
 - Conservar la referencia a `page` mientras se usan sus `Annot`/`Widget` (si no: «not bound»).
 - Sellos/firmas: mover con la clave `/Rect` (no `update()`, que borra la imagen).
   Tinta/línea/polígono: recrear con vértices transformados (`ops.transform_annot`).
