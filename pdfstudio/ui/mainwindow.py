@@ -270,6 +270,7 @@ class MainWindow(QMainWindow):
         self._shortcuts()
         self._build()
         self.apply_prefs()
+        self._shortcut_tooltips()
         self.restore_geometry()
         hints = QApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
@@ -359,6 +360,7 @@ class MainWindow(QMainWindow):
                 b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
                 b.setIconSize(QSize(18, 18))
                 b.setProperty("icon_name", ic)
+                b.setProperty("ident", ident)
                 b.setToolTip(label)
                 if kind == "tool":
                     b.setCheckable(True)
@@ -607,7 +609,20 @@ class MainWindow(QMainWindow):
             a.setShortcuts(keys)
             for k in keys:
                 used.setdefault(k.toString(), []).append(sid)
+        self._shortcut_tooltips()
         return {k: v for k, v in used.items() if len(v) > 1}     # conflictos
+
+    RIBBON_SHORTCUTS = {"find": "find", "print": "print", "present": "present", "replace": "replace",
+                        "inspector": "inspector", "hand": "tool-hand", "edit": "tool-edit"}
+
+    def _shortcut_tooltips(self):
+        """Descripción emergente de la cinta con el atajo vigente (también los personalizados)."""
+        from PySide6.QtWidgets import QToolButton as TB
+        for b in self.findChildren(TB, "RibbonButton"):
+            sid = self.RIBBON_SHORTCUTS.get(b.property("ident"))
+            a = self.actions_by_id.get(sid) if sid else None
+            keys = a.shortcut().toString(QKeySequence.NativeText) if a is not None else ""
+            b.setToolTip(f"{b.text()} ({keys})" if keys else b.text())
 
     def preferences(self):
         dlg = dialogs.PreferencesDialog(self, self)
