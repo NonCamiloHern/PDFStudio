@@ -1,4 +1,15 @@
-import pymupdf, pytest
+import os
+import tempfile
+
+# Aislamiento: preferencias (QSettings), recientes (recently-used.xbel, RecentDocuments), recuperación,
+# firmas y cachés van a una carpeta temporal antes de importar la aplicación; los subprocesos lo heredan.
+_ISO = tempfile.mkdtemp(prefix="pdfstudio-pruebas-")
+for _k, _d in (("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"),
+               ("XDG_STATE_HOME", "state")):
+    os.environ[_k] = os.path.join(_ISO, _d)
+    os.makedirs(os.environ[_k], exist_ok=True)
+
+import pymupdf, pytest  # noqa: E402
 
 
 @pytest.fixture
@@ -16,3 +27,4 @@ def sample(tmp_path):
     f = tmp_path / "sample.pdf"
     d.save(f)
     return str(f)
+

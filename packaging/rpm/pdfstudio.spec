@@ -105,6 +105,9 @@ PYTHONPATH=%{buildroot}%{appdir}:%{buildroot}%{appdir}/vendor %{python3} -s -c \
 %{_datadir}/kio/servicemenus/pdfstudio-actions.desktop
 
 %changelog
+* Tue Dec 15 2026 PDF Studio contributors - 0.9.2-1
+- Iconos del menú en modo oscuro, volver al editor desde Inicio, pruebas aisladas.
+
 * Tue Dec 15 2026 PDF Studio contributors - 0.9.1-1
 - Candidato previo a 1.0: historial y guardado robustos, documentos grandes y cifrados,
   exportación a Excel/Word más rápida, correcciones de interfaz.

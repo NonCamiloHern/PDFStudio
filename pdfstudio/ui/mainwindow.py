@@ -304,6 +304,8 @@ class MainWindow(QMainWindow):
         self.doc_tabs.setDrawBase(False)
         self.doc_tabs.setElideMode(Qt.ElideMiddle)
         self.doc_tabs.currentChanged.connect(self._tab_changed)
+        # pulsar la pestaña ya activa desde Inicio no emite currentChanged: volver al editor igualmente
+        self.doc_tabs.tabBarClicked.connect(lambda i: i >= 0 and QTimer.singleShot(0, self.show_docs))
         self.doc_tabs.tabCloseRequested.connect(self.close_tab)
         self.doc_tabs.tabMoved.connect(self._tab_moved)
         tl.addWidget(self.doc_tabs, 1)
@@ -531,18 +533,20 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         A = lambda sid: self.actions_by_id[sid]  # noqa: E731
         m.addAction(A("open"))
-        m.addAction(icons.icon("new"), "PDF en blanco", self.new_blank)
+        m.addAction(icons.icon("new"), "PDF en blanco", self.new_blank).setProperty("icon_name", "new")
         self.recent_menu = m.addMenu(icons.icon("recent"), "Recientes")
+        self.recent_menu.menuAction().setProperty("icon_name", "recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         m.addSeparator()
         for sid in ("save", "save-as", "print", "close-doc"):
             m.addAction(A(sid))
         m.addSeparator()
-        m.addAction(icons.icon("info"), "Propiedades del documento…", lambda: self.do("properties"))
-        m.addAction(icons.icon("batch"), "Procesamiento por lotes…", lambda: self.do("batch"))
+        m.addAction(icons.icon("info"), "Propiedades del documento…",
+                    lambda: self.do("properties")).setProperty("icon_name", "info")
+        m.addAction(icons.icon("batch"), "Procesamiento por lotes…", lambda: self.do("batch")).setProperty("icon_name", "batch")
         m.addAction(A("prefs"))
         m.addSeparator()
-        m.addAction(icons.icon("info"), "Acerca de y licencias", self.about)
+        m.addAction(icons.icon("info"), "Acerca de y licencias", self.about).setProperty("icon_name", "info")
         m.addAction(A("quit"))
         return m
 
@@ -590,6 +594,7 @@ class MainWindow(QMainWindow):
         self.actions_by_id = {}
         for sid, text, ic, _default, fn in self.shortcut_spec():
             a = QAction(icons.icon(ic), text, self)
+            a.setProperty("icon_name", ic)
             a.setShortcutContext(Qt.WindowShortcut)
             a.triggered.connect(lambda _=False, fn=fn: fn())
             a.setProperty("sid", sid)
@@ -720,6 +725,10 @@ class MainWindow(QMainWindow):
             if name:
                 b.setIcon(icons.icon(name, b.property("icon_color")))
         self.theme_btn.setIcon(icons.icon("sun" if self.dark else "moon"))
+        # acciones de menús (hamburguesa, atajos): su icono se dibuja con el color del texto del tema
+        for a in self.findChildren(QAction):
+            if a.property("icon_name"):
+                a.setIcon(icons.icon(a.property("icon_name")))
         for sep in self.findChildren(QFrame, "RibbonSep"):
             sep.setStyleSheet(f"color: {c['line']};")
         self.home.apply_theme()

@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.9.1 (candidato previo a 1.0) · 108 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 8 nuevas de regresión en `test_v091.py`).
+Última actualización: 2026-12-15 · versión 0.9.2 · 110 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 10 nuevas de regresión en `test_v091.py`).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -35,6 +35,13 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Avanzadas**: OCR español/inglés con capa invisible buscable (tesseract), compresión en 3 niveles, cifrado AES-256 y apertura con contraseña, redacción segura (texto, imágenes por píxeles y vectores), procesamiento por lotes.
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
+
+## Correcciones de 0.9.2 (verificado: `test_v091.py`, RPM con `verify.sh`)
+- Menú principal (hamburguesa) en modo oscuro: los iconos quedaban negros; ahora se redibujan con el color del tema.
+- Desde Inicio, pulsar la pestaña del PDF ya activo no volvía al editor; ahora vuelve conservando página,
+  zoom, desplazamiento y cambios pendientes.
+- Pruebas aisladas: `conftest.py` dirige preferencias (QSettings), recientes del escritorio, recuperación y
+  cachés a una carpeta temporal (también para los subprocesos); nunca se toca la configuración real.
 
 ## 0.9.1 — candidato previo a 1.0 (verificado: `pdfstudio/tests/test_v091.py`, paquetes instalados de verdad, capturas en Wayland)
 - **Auditoría automática de la interfaz** (`test_every_ribbon_button_action_and_menu_entry`): pulsa los

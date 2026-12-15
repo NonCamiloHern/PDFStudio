@@ -6,7 +6,7 @@ Sin Wine ni Electron. Objetivo: la funcionalidad de PDFgear con una interfaz sob
 ## Instalar y ejecutar
 Paquetes (ver `packaging/`):
 ```bash
-packaging/rpm/build.sh                 # build/rpm/RPMS/noarch/pdfstudio-0.9.1-1.fc45.noarch.rpm
+packaging/rpm/build.sh                 # build/rpm/RPMS/noarch/pdfstudio-0.9.2-1.fc45.noarch.rpm
 sudo dnf install ./build/rpm/RPMS/noarch/pdfstudio-*.noarch.rpm
 packaging/flatpak/build-bundle.sh      # build/flatpak/pdfstudio-0.9.1.flatpak (runtime KDE 6.10)
 flatpak install --user build/flatpak/pdfstudio-0.9.1.flatpak

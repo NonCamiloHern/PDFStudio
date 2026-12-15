@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pymupdf
 import pytest
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QToolButton
 
 from pdfstudio.tests.test_gui import pump, qapp, wait_until, win  # noqa: F401
@@ -371,3 +372,49 @@ def test_cli_batch_creates_output_folder(sample, tmp_path):
     r = _run("--batch", "export:TXT", sample, "--out", str(out), "--headless")
     assert r.returncode == 0, r.stderr
     assert (out / "sample.txt").exists()
+
+
+def test_settings_and_recents_isolated():
+    """Las pruebas nunca escriben en la configuración ni en los recientes reales del usuario."""
+    from pdfstudio.tests.conftest import _ISO as ISO
+    from PySide6.QtCore import QSettings
+    from pdfstudio import desktop
+    from pdfstudio.core import document
+    from pathlib import Path
+    real = [str(Path.home() / d) for d in (".config", ".local/share", ".cache")]
+    assert os.environ["XDG_CONFIG_HOME"].startswith(ISO)
+    for f in (QSettings("PDFStudio", "PDFStudio").fileName(), str(desktop._data_home()), str(document.RECOVERY_DIR)):
+        assert not any(f.startswith(r) for r in real), f
+
+
+def test_dark_menu_icons_and_tab_returns_from_home(win, sample):
+    """Iconos del menú principal con el color del tema; pulsar la pestaña activa desde Inicio vuelve al
+    editor conservando página, zoom, desplazamiento y cambios pendientes."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QAction
+    from pdfstudio.core import ops
+    from pdfstudio.ui import theme
+    win.dark = True
+    win.apply_theme()
+    acts = [a for a in win.menu_btn.menu().actions() if a.property("icon_name")]
+    assert len(acts) >= 8
+    for a in acts:
+        img = a.icon().pixmap(48, 48).toImage()
+        px = [img.pixelColor(x, y) for x in range(0, 48, 2) for y in range(0, 48, 2)]
+        ink = [c for c in px if c.alpha() > 200]
+        assert ink and max(c.lightness() for c in ink) > 180, a.text()     # trazo claro, no negro
+    dw = win.open_path(sample)
+    pump(100)
+    dw.run_edit("n", lambda d: ops.add_note(d[2], (50, 50), "x"), [2])
+    dw.view.set_zoom(1.7) if hasattr(dw.view, "set_zoom") else None
+    dw.view.go_to(2)
+    pump(50)
+    state = (dw.view.current, dw.view.zoom, dw.view.verticalScrollBar().value(), dw.document.dirty)
+    win.show_home()
+    pump(20)
+    bar = win.doc_tabs.tabBar() if hasattr(win.doc_tabs, "tabBar") else win.doc_tabs
+    QTest.mouseClick(bar, Qt.LeftButton, pos=bar.tabRect(win.doc_tabs.currentIndex()).center())
+    pump(50)
+    assert win.stack.currentWidget() is win.docs and win.dw is dw
+    assert (dw.view.current, dw.view.zoom, dw.view.verticalScrollBar().value(), dw.document.dirty) == state
+    assert state[3]
