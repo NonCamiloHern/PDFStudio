@@ -1,6 +1,7 @@
 """Proceso de trabajo: ejecuta tareas pesadas fuera de la interfaz.
 
-Uso: python -m pdfstudio.worker '<json>'
+Uso: python -m pdfstudio.worker '<json>'   o   python -m pdfstudio.worker - < trabajo.json
+(la interfaz usa stdin: las contraseñas no aparecen en la línea de órdenes visible con ps)
 Protocolo por stdout (una línea por mensaje):
   PROGRESS <hecho> <total> <etiqueta>
   SUB <hecho> <total>            (progreso dentro del archivo en curso)
@@ -57,7 +58,8 @@ def _cleanup_current():
 
 
 def main(argv=None):
-    job = json.loads((argv or sys.argv)[1])
+    argv = argv or sys.argv
+    job = json.loads(sys.stdin.readline() if len(argv) < 2 or argv[1] == "-" else argv[1])
     signal.signal(signal.SIGTERM, _on_term)
     from pdfstudio.core import tools
 

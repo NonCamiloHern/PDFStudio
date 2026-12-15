@@ -46,7 +46,10 @@ class Task(QObject):
             self.dialog.canceled.connect(self.cancel)
 
     def start(self):
-        self.proc.start(sys.executable, ["-m", "pdfstudio.worker", json.dumps(self.job)])
+        # El trabajo va por stdin (no por argv: /proc/<pid>/cmdline es legible por otros usuarios).
+        self.proc.start(sys.executable, ["-m", "pdfstudio.worker", "-"])
+        self.proc.write((json.dumps(self.job) + "\n").encode())
+        self.proc.closeWriteChannel()
         return self
 
     def cancel(self):

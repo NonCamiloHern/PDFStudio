@@ -24,6 +24,13 @@ from .viewer import PageView
 Rect, Point = pymupdf.Rect, pymupdf.Point
 
 
+
+def safe_uri(uri: str) -> bool:
+    """Enlaces de un PDF que se pueden abrir: solo web y correo (no file:, smb:, programas…)."""
+    u = QUrl(uri.strip())
+    return u.isValid() and u.scheme().lower() in ("http", "https", "mailto") and \
+        (u.scheme().lower() == "mailto" or bool(u.host()))
+
 class DocumentWidget(QWidget):
     stateChanged = Signal()
     message = Signal(str)
@@ -688,7 +695,16 @@ class DocumentWidget(QWidget):
             self.view.go_to(link["page"], Rect(to.x, to.y, to.x + 1, to.y + 1) if to else None)
         elif k == pymupdf.LINK_URI and link.get("uri"):
             uri = link["uri"]
-            if QMessageBox.question(self, "Abrir enlace", f"¿Abrir {uri}?") == QMessageBox.Yes:
+            if not safe_uri(uri):
+                box = QMessageBox(QMessageBox.Warning, "Enlace bloqueado",
+                                  f"Por seguridad solo se abren enlaces http, https y mailto:\n{uri[:300]}", parent=self)
+                box.setTextFormat(Qt.PlainText)
+                box.exec()
+                return
+            box = QMessageBox(QMessageBox.Question, "Abrir enlace", f"¿Abrir {uri[:300]}?",
+                              QMessageBox.Yes | QMessageBox.No, self)
+            box.setTextFormat(Qt.PlainText)          # un URI con HTML no puede disfrazarse
+            if box.exec() == QMessageBox.Yes:
                 QDesktopServices.openUrl(QUrl(uri))
 
     def snapshot(self, pno, rect):

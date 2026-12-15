@@ -19,6 +19,7 @@ from ..core import ops
 from . import theme
 
 Rect, Point = pymupdf.Rect, pymupdf.Point
+MAX_PAGE_PX = 200_000         # lado máximo de una página en la vista (píxeles lógicos)
 GAP = 14
 MARGIN = 18
 HANDLE = 5
@@ -109,6 +110,11 @@ class PageView(QAbstractScrollArea):
             p = doc.page(i)
             r = p.rect
             sizes.append((r.width, r.height, p.rotation_matrix, p.derotation_matrix))
+        # Páginas absurdamente grandes (PDF malicioso o /UserUnit enorme): limitar el zoom para que
+        # las coordenadas de la vista quepan en enteros de Qt.
+        big = max((max(w, h) for w, h, *_ in sizes), default=0)
+        if big * z > MAX_PAGE_PX:
+            z = self.zoom = MAX_PAGE_PX / big
         rows = self._rows(n)
         if not self.continuous:
             rows = [r for r in rows if self.current in r] or rows[:1]
@@ -167,9 +173,9 @@ class PageView(QAbstractScrollArea):
 
     def _update_scrollbars(self):
         vw, vh = self.viewport().width(), self.viewport().height()
-        self.horizontalScrollBar().setRange(0, max(0, int(self.content_w - vw)))
+        self.horizontalScrollBar().setRange(0, min(2**31 - 1, max(0, int(self.content_w - vw))))
         self.horizontalScrollBar().setPageStep(vw)
-        self.verticalScrollBar().setRange(0, max(0, int(self.content_h - vh)))
+        self.verticalScrollBar().setRange(0, min(2**31 - 1, max(0, int(self.content_h - vh))))
         self.verticalScrollBar().setPageStep(vh)
 
     def _xoff(self):

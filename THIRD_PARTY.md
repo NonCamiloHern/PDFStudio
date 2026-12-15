@@ -14,6 +14,9 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
 | pyHanko 0.38 / pyhanko-certvalidator 0.33 | MIT | Firmas digitales PAdES y validación |
 | cryptography, asn1crypto, oscrypto, tzlocal | Apache-2.0/BSD / MIT / MIT / MIT | Dependencias de pyHanko |
 | lxml, Pillow, XlsxWriter, typing_extensions | BSD / HPND / BSD / PSF | Dependencias transitivas |
+| aiohttp, yarl, multidict, frozenlist, propcache, aiosignal, aiohappyeyeballs, attrs, idna, uritools | Apache-2.0 / MIT / BSD / PSF | Dependencias de pyhanko-certvalidator (OCSP/CRL/TSA) |
+| certifi | MPL-2.0 | Raíces de confianza de respaldo (se prefieren las del sistema) |
+| cffi, pycparser, et-xmlfile | MIT-0 / BSD / MIT | Dependencias transitivas |
 | Tesseract OCR (+ spa/eng) | Apache-2.0 | Programa externo (opcional) |
 | LibreOffice | MPL-2.0 | Programa externo para Office→PDF (opcional) |
 | speech-dispatcher / espeak-ng | GPL-2.0+ / GPL-3.0+ | Programa externo para voz (opcional) |
@@ -23,3 +26,11 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
 - Qt (LGPL): PySide6 se usa como biblioteca dinámica sustituible. En RPM se usarán los paquetes
   de Fedora (`python3-pyside6`, `python3-pymupdf`).
 - pyHanko (MIT) y sus dependencias son compatibles con AGPL-3.0.
+
+## Auditoría (0.9)
+Cierre completo de dependencias de Python revisado con `importlib.metadata`
+(prueba `test_dependency_licenses_compatible`): todas las licencias son compatibles con
+AGPL-3.0-or-later (MIT, BSD, Apache-2.0, PSF, MPL-2.0, HPND/MIT-CMU, LGPL/GPL de Qt).
+El paquete RPM incluye en `/usr/lib/pdfstudio/vendor` solo las bibliotecas que Fedora 45 no
+empaqueta (pyHanko, pyhanko-certvalidator, python-docx, python-pptx); sus licencias se instalan
+en `/usr/share/licenses/pdfstudio/vendor`.

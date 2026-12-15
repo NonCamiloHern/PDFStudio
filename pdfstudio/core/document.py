@@ -388,12 +388,16 @@ class Document:
         if cur == self._autosaved_id:
             return False
         RECOVERY_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(RECOVERY_DIR, 0o700)      # la copia está sin cifrar: solo para el usuario
         pdf = RECOVERY_DIR / f"{self.recovery_id}.pdf"
         tmp = pdf.with_suffix(".tmp")
+        os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
         self.doc.save(str(tmp), garbage=0, deflate=False)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, pdf)
         meta = {"source": self.path, "name": self.name, "time": time.time(), "pages": len(self.doc)}
         (RECOVERY_DIR / f"{self.recovery_id}.json").write_text(json.dumps(meta), encoding="utf-8")
+        os.chmod(RECOVERY_DIR / f"{self.recovery_id}.json", 0o600)
         self._autosaved_id = cur
         return True
 

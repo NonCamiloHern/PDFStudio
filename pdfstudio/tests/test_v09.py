@@ -258,3 +258,178 @@ def test_startup_lazy_tts_and_idle_cpu(win, sample):
     c0 = time.process_time()
     pump(2000)
     assert time.process_time() - c0 < 0.1                             # sin temporizadores activos en reposo
+
+
+# ------------------------------------------------------- seguridad
+def _raw_pdf(objs, trailer_extra=""):
+    """PDF mínimo a partir de objetos en texto (MuPDF repara la tabla xref si hace falta)."""
+    out = b"%PDF-1.7\n"
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n".encode() + (o if isinstance(o, bytes) else o.encode()) + b"\nendobj\n"
+    x = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R {trailer_extra}>>\nstartxref\n{x}\n%%EOF\n".encode()
+    return out
+
+
+def _malicious_corpus(folder: Path):
+    import zlib
+    page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {extra} >>"
+    files = {}
+    files["truncado.pdf"] = _raw_pdf(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                                      page.format(extra="")])[:150]
+    files["basura.pdf"] = b"%PDF-1.4\n" + os.urandom(20000)
+    files["vacio.pdf"] = b""
+    # JavaScript al abrir, acción Launch y enlaces file:/javascript:
+    files["acciones.pdf"] = _raw_pdf([
+        "<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R /Names << /JavaScript << /Names [(a) 4 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        page.format(extra="/Annots [5 0 R 6 0 R 7 0 R] /AA << /O 4 0 R >>"),
+        "<< /S /JavaScript /JS (app.launchURL('http://ejemplo.invalid'); this.exportDataObject({cName:'x'});) >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /A << /S /Launch /F (/usr/bin/xterm) >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [100 0 200 100] /A << /S /URI /URI (file:///etc/passwd) >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [200 0 300 100] /A << /S /URI /URI (javascript:alert(1)) >> >>"])
+    # bomba de descompresión: imagen declarada de 60000×60000 (10,8 GB) en pocos KB
+    z = zlib.compress(b"\0" * 3_000_000, 9)
+    files["bomba-imagen.pdf"] = _raw_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        page.format(extra="/Resources << /XObject << /Im 5 0 R >> >> /Contents 4 0 R"),
+        "<< /Length 30 >>\nstream\nq 612 0 0 792 0 0 cm /Im Do Q\nendstream",
+        (f"<< /Type /XObject /Subtype /Image /Width 60000 /Height 60000 /ColorSpace /DeviceRGB "
+         f"/BitsPerComponent 8 /Filter /FlateDecode /Length {len(z)} >>\nstream\n").encode() + z + b"\nendstream"])
+    # árbol de páginas circular y /Count falso
+    files["circular.pdf"] = _raw_pdf(["<< /Type /Catalog /Pages 2 0 R >>",
+                                      "<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1000000000 >>", page.format(extra="")])
+    # página gigantesca y anidamiento profundo de q/Q
+    deep = ("q " * 5000 + "0 0 1 rg 0 0 10 10 re f " + "Q " * 5000)
+    files["gigante.pdf"] = _raw_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2000000 2000000] /UserUnit 75000 /Contents 4 0 R >>",
+        f"<< /Length {len(deep)} >>\nstream\n{deep}\nendstream"])
+    # objeto que se contiene a sí mismo y referencias a objetos inexistentes
+    files["referencias.pdf"] = _raw_pdf(["<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+                                         "<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>", page.format(extra=""),
+                                         "<< /First 4 0 R /Last 4 0 R /Next 4 0 R /Title (bucle) >>"])
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    return sorted(files)
+
+
+PROBE = r'''
+import json, resource, sys, time
+resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))      # 3 GB: una bomba no puede agotar la RAM
+from pdfstudio.core.document import Document
+from pdfstudio.core import markdown, ops
+res = {}
+for path in sys.argv[1:]:
+    t = time.time(); r = {"open": False}
+    try:
+        d = Document(path)
+        r["open"] = True
+        r["pages"] = len(d.doc)
+        for p in range(min(len(d.doc), 3)):
+            pg = d.doc[p]
+            s = min(1.0, (24_000_000 / max(pg.rect.width * pg.rect.height, 1)) ** .5)
+            pg.get_pixmap(matrix=__import__("pymupdf").Matrix(s, s))
+            pg.get_text("words"); pg.get_links()
+        markdown.to_markdown(d.doc) if len(d.doc) else None
+        ops.read_toc(d.doc) if hasattr(ops, "read_toc") else d.doc.get_toc()
+    except Exception as e:
+        r["error"] = type(e).__name__
+    r["secs"] = round(time.time() - t, 2)
+    res[path.rsplit("/", 1)[-1]] = r
+print("RES" + json.dumps(res))
+'''
+
+
+def test_malicious_pdfs_core(tmp_path):
+    names = _malicious_corpus(tmp_path)
+    r = subprocess.run([sys.executable, "-c", PROBE, *[str(tmp_path / n) for n in names]], capture_output=True,
+                       text=True, timeout=180, env=dict(os.environ, PYTHONPATH=str(ROOT)))
+    assert r.returncode == 0, r.stderr[-1500:]          # sin caída del intérprete (segfault, MemoryError)
+    res = json.loads(r.stdout.split("RES", 1)[1])
+    assert set(res) == set(names)
+    assert all(v["secs"] < 30 for v in res.values()), res
+    assert res["acciones.pdf"]["open"] and res["bomba-imagen.pdf"]["open"]
+    assert not res["vacio.pdf"]["open"]
+
+
+def test_malicious_links_and_open_in_gui(win, tmp_path, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMessageBox
+    from pdfstudio.ui.docview import safe_uri
+    assert safe_uri("https://ejemplo.org/x") and safe_uri("mailto:a@b.c")
+    for bad in ("file:///etc/passwd", "javascript:alert(1)", "smb://srv/x", "/usr/bin/xterm", "https://", "data:text/html,x"):
+        assert not safe_uri(bad), bad
+    opened, shown = [], []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: opened.append(u))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: shown.append((self.text(), self.textFormat())) or QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    for n in _malicious_corpus(tmp_path):
+        win.open_path(str(tmp_path / n))
+        pump(150)
+    dw = next(win.docs.widget(i) for i in range(win.docs.count())
+              if win.docs.widget(i).document.name == "acciones.pdf")
+    links = dw.document.page(0).get_links()
+    for l in links:
+        dw.follow_link(l)
+    assert not opened                                    # ni Launch, ni file:, ni javascript:
+    assert all(fmt == Qt.PlainText for _t, fmt in [s for s in shown if isinstance(s, tuple)])
+    dw.follow_link({"kind": pymupdf.LINK_URI, "uri": "https://ejemplo.org/<b>x</b>"})
+    assert len(opened) == 1
+    assert win.isVisible()
+
+
+def test_worker_job_not_in_argv_and_recovery_private(sample, tmp_path, monkeypatch):
+    from pdfstudio.ui.tasks import Task
+    seen = {}
+    t = Task({"kind": "batch", "files": [sample], "op": "encrypt", "folder": str(tmp_path),
+              "options": {"password": "secreto-123"}})
+    t.finished.connect(lambda r: seen.setdefault("r", r))
+    t.start()
+    assert "secreto-123" not in " ".join(t.proc.arguments())
+    wait_until(lambda: "r" in seen, 30000)
+    out = next(tmp_path.glob("*.pdf"))
+    assert pymupdf.open(out).needs_pass
+    import pdfstudio.core.document as dm
+    monkeypatch.setattr(dm, "RECOVERY_DIR", tmp_path / "rec")
+    d = dm.Document(sample)
+    d.edit("x", lambda doc: doc[0].insert_text((50, 50), "x"), [0])
+    assert d.autosave()
+    assert oct((tmp_path / "rec").stat().st_mode & 0o777) == "0o700"
+    assert all(f.stat().st_mode & 0o077 == 0 for f in (tmp_path / "rec").iterdir())
+
+
+def test_dependency_licenses_compatible():
+    """Todas las dependencias (cierre transitivo) tienen licencias compatibles con AGPL-3.0."""
+    import importlib.metadata as md
+    import re
+    ok = ("MIT", "BSD", "Apache", "PSF", "Python Software", "MPL-2.0", "LGPL", "GPL", "HPND", "CMU", "ISC",
+          "AGPL", "Dual Licensed - GNU AFFERO")
+    seen = {}
+
+    def walk(n):
+        k = n.lower().replace("_", "-")
+        if k in seen:
+            return
+        try:
+            d = md.distribution(n)
+        except md.PackageNotFoundError:
+            seen[k] = None
+            return
+        m = d.metadata
+        lic = " ".join(filter(None, [m.get("License-Expression"), (m.get("License") or "")[:200]] +
+                              [c for c in (m.get_all("Classifier") or []) if c.startswith("License")]))
+        seen[k] = lic
+        for r in d.requires or []:
+            if "extra ==" not in r:
+                walk(re.split(r"[ <>=!;\[(~]", r, maxsplit=1)[0])
+    for r in ("PySide6", "PyMuPDF", "python-docx", "openpyxl", "python-pptx", "Pillow", "pyHanko"):
+        walk(r)
+    bad = {k: v for k, v in seen.items() if v is not None and not any(o in v for o in ok)}
+    assert not bad, bad
+    assert "AGPL" in (ROOT / "LICENSE").read_text()[:3000] or "AFFERO" in (ROOT / "LICENSE").read_text()[:3000]
