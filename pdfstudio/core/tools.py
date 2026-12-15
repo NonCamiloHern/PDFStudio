@@ -139,6 +139,7 @@ def run_op(op: str, src: str, out: str, opts: dict, progress=None):
         raise FileExistsError(f"Ya existe: {out}")
     if Path(out).resolve() == Path(src).resolve():
         raise ValueError("La salida no puede sobrescribir el original")
+    Path(out).parent.mkdir(parents=True, exist_ok=True)     # --out con una carpeta nueva
     if op in ATOMIC_OPS:
         # escribir en un temporal oculto y renombrar: cancelar nunca deja un archivo a medias
         part = str(Path(out).with_name("." + Path(out).name + ".part" + Path(out).suffix))

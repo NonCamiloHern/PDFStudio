@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.9.1 (candidato previo a 1.0) · 107 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 7 nuevas de regresión en `test_v091.py`).
+Última actualización: 2026-12-15 · versión 0.9.1 (candidato previo a 1.0) · 108 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 8 nuevas de regresión en `test_v091.py`).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -69,6 +69,7 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
   `sys.path`: un `pdfstudio/` en la carpeta de trabajo se habría ejecutado. Ahora `python3 -s -P`
   (comprobado en `verify.sh` con un señuelo). El texto enviado a `spd-say`/`espeak-ng` y la ruta pasada a
   LibreOffice no pueden interpretarse como opciones.
+- `pdfstudio --batch OP --out CARPETA` fallaba si la carpeta no existía (detectado al probar el Flatpak).
 - Barras de desplazamiento translúcidas (estilo macOS) en claro y oscuro.
 
 ## Nuevo en 0.9 (verificado: `pdfstudio/tests/test_v09.py`, instalación real de paquetes y capturas en Wayland)

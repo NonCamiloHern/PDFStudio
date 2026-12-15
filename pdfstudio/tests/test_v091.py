@@ -362,3 +362,12 @@ def test_fit_width_mixed_orientation_and_inspector_wrap(win, tmp_path):
         assert x >= 0 and x + s.w <= v.viewport().width() + 1, (pno, x, s.w, v.viewport().width())
     ins = dw.findChild(InspectorPanel)
     assert ins.widget().minimumSizeHint().width() <= ins.viewport().width()
+
+
+def test_cli_batch_creates_output_folder(sample, tmp_path):
+    """«pdfstudio --batch OP --out CARPETA» con una carpeta que aún no existe (antes: ENOENT)."""
+    from pdfstudio.tests.test_v09 import _run
+    out = tmp_path / "nueva" / "salida"
+    r = _run("--batch", "export:TXT", sample, "--out", str(out), "--headless")
+    assert r.returncode == 0, r.stderr
+    assert (out / "sample.txt").exists()
