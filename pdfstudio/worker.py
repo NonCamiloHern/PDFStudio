@@ -112,6 +112,32 @@ def main(argv=None):
         elif kind == "verify":          # validación en línea (OCSP/CRL)
             from pdfstudio.core import sign
             results = sign.verify_file(job["src"], job.get("trust"), online=job.get("online", False))
+        elif kind == "tts":             # síntesis frase a frase: ITEM por frase en cuanto está lista
+            from pdfstudio.core import tts
+            synth = tts.Synth(job["voice"], int(job.get("threads", 2)))
+            try:
+                for k, text in enumerate(job["sentences"]):
+                    check_cancel()
+                    pcm, rate = synth.generate(" " + text, float(job.get("speed", 1.0)))
+                    path = os.path.join(job["outdir"], f"{job.get('start', 0) + k:05d}.wav")
+                    dur = tts.write_wav(path, pcm, rate)
+                    say("ITEM", json.dumps({"i": job.get("start", 0) + k, "wav": path, "dur": dur}))
+            except Cancelled:
+                say("CANCELED", "[]")
+                return 0
+            finally:
+                synth.close()
+            results = {"done": True}
+        elif kind == "tts-download":    # motor y modelos de voz: solo a petición del usuario
+            from pdfstudio.core import tts
+            items = tts.missing_downloads(job["voice"])
+            total = sum(i["size"] for _n, i in items) or 1
+            base = 0
+            for name, info in items:
+                tts.download(info, progress=lambda a, b, base=base: say("PROGRESS", base + a, total, json.dumps(name)),
+                             check=check_cancel)
+                base += info["size"]
+            results = {"ready": tts.voice_ready(job["voice"])}
         elif kind == "op":
             results = tools.run_op(job["op"], job["src"], job["out"], job.get("options", {}),
                                    progress=lambda a, b: say("PROGRESS", a, b, '""'))

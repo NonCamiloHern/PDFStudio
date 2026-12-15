@@ -70,6 +70,7 @@ class PageView(QAbstractScrollArea):
         self.sel_text = None        # {pno: [words]} (puede abarcar varias páginas)
         self.sel_obj = None         # dict(kind, pno, xref, rect)
         self.hits = {}              # pno -> [Rect]
+        self.read_hl = None         # (pno, [Rect]): frase que se está leyendo en voz alta
         self.current_hit = None
         self.show_fields = True
         self.overlays = []          # [(widget, pno, Rect)]
@@ -403,6 +404,14 @@ class PageView(QAbstractScrollArea):
             q.setPen(Qt.NoPen)
             q.setBrush(QColor(255, 140, 0, 140) if cur else QColor(255, 214, 0, 110))
             q.drawRect(self.rect_to_view(i, hr))
+        # Frase leída en voz alta
+        if self.read_hl and self.read_hl[0] == i:
+            q.setPen(Qt.NoPen)
+            hl = QColor(c["accent"])
+            hl.setAlpha(55)
+            q.setBrush(hl)
+            for r in self.read_hl[1]:
+                q.drawRoundedRect(self.rect_to_view(i, r).adjusted(-2, -1, 2, 1), 3, 3)
         # Selección de texto
         if self.sel_text and self.sel_text.get(i):
             q.setPen(Qt.NoPen)

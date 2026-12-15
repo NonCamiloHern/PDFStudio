@@ -19,7 +19,11 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
 | cffi, pycparser, et-xmlfile | MIT-0 / BSD / MIT | Dependencias transitivas |
 | Tesseract OCR (+ spa/eng) | Apache-2.0 | Programa externo (opcional) |
 | LibreOffice | MPL-2.0 | Programa externo para Office→PDF (opcional) |
-| speech-dispatcher / espeak-ng | GPL-2.0+ / GPL-3.0+ | Programa externo para voz (opcional) |
+| speech-dispatcher / espeak-ng | GPL-2.0+ / GPL-3.0+ | Programa externo para voz (emergencia, opcional) |
+| sherpa-onnx 2.0.4 (+ ONNX Runtime) | Apache-2.0 (+ MIT) | Motor de voz neuronal; descarga opcional a ~/.local/share/pdfstudio/voices, no incluido en los paquetes |
+| Kokoro 82M multilingüe v1.0 (int8) | Apache-2.0 | Modelo y voces naturales es/en (descarga opcional) |
+| Voces Piper es_ES davefx / es_MX claude | CC0-1.0 / Apache-2.0 | Voces ligeras alternativas (descarga opcional) |
+| pw-play (pipewire-utils) / paplay / aplay | MIT / LGPL / LGPL | Reproducción de audio (programa externo) |
 
 - Iconos: dibujados para este proyecto (`pdfstudio/ui/icons.py`), misma licencia que el proyecto.
 - Fuentes: se usan las del sistema; no se incluye ninguna.

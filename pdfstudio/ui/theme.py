@@ -59,6 +59,7 @@ QWidget {{ color: {c['text']}; }}
 QWidget#TopBar {{ background: {c['window']}; border-bottom: 1px solid {c['line']}; }}
 QWidget#Ribbon {{ background: {c['bg']}; border-bottom: 1px solid {c['line']}; }}
 QWidget#BottomBar {{ background: {c['window']}; border-top: 1px solid {c['line']}; }}
+QFrame#ReaderBar {{ background: {c['surface']}; border-top: 1px solid {c['line']}; }}
 QWidget#Sidebar, QWidget#SideRail, QScrollArea#Inspector, QWidget#InspectorBody {{ background: {c['bg']}; }}
 QWidget#SideRail {{ border-right: 1px solid {c['line']}; }}
 QWidget#Home {{ background: {c['bg']}; }}

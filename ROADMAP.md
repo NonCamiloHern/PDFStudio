@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.9.2 · 110 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 10 nuevas de regresión en `test_v091.py`).
+Última actualización: 2026-12-15 · versión 0.9.3 · 116 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 6 nuevas en `test_v093.py`, una de ellas solo con voces instaladas).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -35,6 +35,30 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Avanzadas**: OCR español/inglés con capa invisible buscable (tesseract), compresión en 3 niveles, cifrado AES-256 y apertura con contraseña, redacción segura (texto, imágenes por píxeles y vectores), procesamiento por lotes.
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
+
+## 0.9.3 — lectura en voz alta con voces neuronales locales
+- **Motor**: sherpa-onnx 2.0.4 (Apache-2.0, con ONNX Runtime) por su API en C con ctypes (`core/tts.py`): no
+  hay ruedas de onnxruntime para Python 3.15, así que Kokoro/Piper en Python no son instalables; sherpa-onnx
+  ejecuta ambos modelos. **Kokoro 82M** multilingüe int8 (Apache-2.0): Dora y Álex (español), Heart y Michael
+  (inglés EE. UU.), Emma y George (inglés R. Unido). **Piper** como alternativa ligera en español: davefx
+  (CC0) y claude (Apache-2.0); se descartaron voces Piper inglesas con licencias no comerciales.
+- **Descarga opcional** al elegir la voz (confirmación con tamaño y licencias): motor 11 MB, Kokoro 132 MB,
+  Piper 21 MB; tamaño y sha256 fijados, extracción segura (`filter="data"`), sin temporales al fallar. Los
+  documentos nunca salen del equipo. No se incluyen en el RPM.
+- **Lectura**: desde la selección de texto o desde la página actual; síntesis frase a frase en el proceso de
+  trabajo (`worker` tipo `tts`), sin bloquear la interfaz, con la página siguiente preparada por adelantado;
+  reproducción con pw-play/paplay/aplay en un proceso (pausa real con SIGSTOP/SIGCONT); **resaltado de la
+  frase** que suena en la página y desplazamiento hasta ella.
+- **Barra de lectura** (`ui/speech.py`): selector de voz (indica las no descargadas), vista previa,
+  velocidad 0,60–1,60× (re-sintetiza desde la frase en curso), pausa/continuar y detener.
+- **Emergencia**: si no hay voz natural instalada, o se elige «Voz del sistema», se usa speech-dispatcher /
+  spd-say / espeak-ng como antes (ahora también con velocidad y pausa).
+- **Pruebas** (`test_v093.py`): catálogo fijado y licencias libres; división en frases; descarga con sha256
+  y rechazo de un tar con «../»; sesión de lectura en la interfaz con el motor simulado (resaltado por frase,
+  avance de página, pausa, velocidad, selección, limpieza de temporales); alternativa de emergencia; y
+  síntesis real con el worker (`PDFSTUDIO_TEST_VOICES`): duración, tiempo real y voz femenina/masculina por
+  frecuencia fundamental.
+- QtMultimedia se descartó para reproducir: su hilo de audio FFmpeg se bloqueaba al cambiar de fuente.
 
 ## Correcciones de 0.9.2 (verificado: `test_v091.py`, RPM con `verify.sh`)
 - Menú principal (hamburguesa) en modo oscuro: los iconos quedaban negros; ahora se redibujan con el color del tema.

@@ -22,6 +22,7 @@
   <content_rating type="oars-1.1"/>
   <developer id="io.github.noncamilohern"><name>PDF Studio contributors</name></developer>
   <releases>
+    <release version="0.9.3" date="2026-12-15"><description><p>Read aloud with local neural voices (Kokoro, Piper), sentence highlighting, pause, speed and voice preview.</p></description></release>
     <release version="0.9.2" date="2026-12-15"><description><p>Fixes: dark menu icons, returning to the editor from Home, test isolation.</p></description></release>
     <release version="0.9.1" date="2026-12-15"><description><p>Release candidate: undo/redo and save robustness, large and encrypted documents, faster Excel/Word export, interface fixes.</p></description></release>
     <release version="0.9.0" date="2026-12-15"><description><p>Packaging, desktop integration, preferences, session restore, timestamps.</p></description></release>

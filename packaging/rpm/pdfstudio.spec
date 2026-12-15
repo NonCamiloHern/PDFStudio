@@ -42,6 +42,7 @@ Recommends:     libreoffice-writer
 Recommends:     libreoffice-calc
 Recommends:     libreoffice-impress
 Recommends:     qt6-qtspeech-speechd
+Recommends:     pipewire-utils
 Suggests:       espeak-ng
 
 Provides:       bundled(python3-pyhanko) = 0.38.2
@@ -105,6 +106,10 @@ PYTHONPATH=%{buildroot}%{appdir}:%{buildroot}%{appdir}/vendor %{python3} -s -c \
 %{_datadir}/kio/servicemenus/pdfstudio-actions.desktop
 
 %changelog
+* Tue Dec 15 2026 PDF Studio contributors - 0.9.3-1
+- Lectura en voz alta con voces neuronales locales (Kokoro y Piper con sherpa-onnx), descarga
+  opcional verificada, resaltado por frase, pausa, velocidad y lectura de la selección.
+
 * Tue Dec 15 2026 PDF Studio contributors - 0.9.2-1
 - Iconos del menú en modo oscuro, volver al editor desde Inicio, pruebas aisladas.
 

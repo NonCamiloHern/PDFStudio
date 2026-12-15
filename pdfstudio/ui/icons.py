@@ -98,6 +98,8 @@ P = {
     "inspector": "M3 4 H21 V20 H3 Z M15 4 V20 M17.5 8 H19 M17.5 11 H19 M17.5 14 H19 M6 9 H12 M6 13 H10",
     "compare": "M3 4 H10 V20 H3 Z M14 4 H21 V20 H14 Z M12 2 V22 M5.5 9 H7.5 M16.5 9 H18.5 M16.5 13 H18.5",
     "stop": "M7 7 H17 V17 H7 Z",
+    "play": "M8 5.5 L18.5 12 L8 18.5 Z",
+    "pause": "M9 6 V18 M15 6 V18",
     "batch": "M7 7 H19 V19 H7 Z M4 16 V4 H16",
     "info": "M12 3 A9 9 0 1 1 11.99 3 Z M12 11 V16 M12 8 V8.2",
     "metadata": "M6 3 H14 L18 7 V21 H6 Z M9 12 H15 M9 15 H15 M9 18 H12",

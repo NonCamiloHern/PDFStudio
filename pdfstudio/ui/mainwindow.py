@@ -14,9 +14,9 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QButtonGroup, QComboBo
                                QSlider, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget, QFrame)
 
 from .. import APP_NAME, __version__
-from ..core import convert, ops, tools
+from ..core import convert, ops, tools, tts
 from ..core.document import Document, DocumentError
-from . import dialogs, icons, theme
+from . import dialogs, icons, speech, theme
 from .docview import DocumentWidget
 from .home import HomePage
 from .render import pix_to_qimage
@@ -156,7 +156,8 @@ class PresentationWindow(QWidget):
 
 
 class Reader:
-    """Lectura en voz alta: QTextToSpeech (speech-dispatcher) o spd-say/espeak-ng."""
+    """Lectura en voz alta: voz neuronal local (ui.speech, Kokoro/Piper) si está instalada; si no,
+    alternativa de emergencia QTextToSpeech (speech-dispatcher) o spd-say/espeak-ng."""
 
     def __init__(self, win):
         self.win = win
@@ -165,6 +166,9 @@ class Reader:
         self.proc = None
         self.active = False
         self.page = 0
+        self.neural = None
+        self.selection = None
+        self.paused = False
 
     @property
     def tts(self):
@@ -197,42 +201,130 @@ class Reader:
                  for b in _ordered_blocks(page) if b.get("type") == 0]
         return "\n".join(p for p in paras if p).strip()
 
+    def _voice(self):
+        return self.win.settings.value("tts/voice", tts.DEFAULT_VOICE)
+
+    def _speed(self):
+        return float(self.win.settings.value("tts/speed", 1.0))
+
+    def neural_ready(self):
+        v = self._voice()
+        return v != speech.SYSTEM_VOICE and tts.voice_ready(v)
+
     def available(self):
-        return self.tts is not None or any(Path(p, b).exists() for p in os.environ.get("PATH", "").split(":")
-                                           for b in ("spd-say", "espeak-ng"))
+        return self.neural_ready() or self.tts is not None or any(
+            Path(p, b).exists() for p in os.environ.get("PATH", "").split(":") for b in ("spd-say", "espeak-ng"))
 
     def start(self, dw):
+        """Lee el texto seleccionado o, si no hay selección, desde la página actual."""
         self.dw = dw
         self.page = dw.view.current
         self.active = True
-        self._speak()
+        self.paused = False
+        sel = {p: w for p, w in (dw.view.sel_text or {}).items() if w}
+        self.selection = sel or None
+        bar = getattr(self.win, "reader_bar", None)
+        if self.neural_ready():
+            self.neural = speech.NeuralReader(self.win, dw, self._voice(), self._speed())
+            self.neural.finished.connect(lambda: self.active and QTimer.singleShot(0, self.stop))
+            self.neural.failed.connect(self._neural_failed)
+            if sel:
+                self.neural.start_selection(sel)
+            else:
+                self.neural.start_page(self.page)
+            label = f"Voz natural: {tts.voice(self._voice())['name']}"
+        else:
+            self._speak()
+            label = "Voz del sistema" + ("" if self._voice() == speech.SYSTEM_VOICE
+                                         else " · elige una voz natural para descargarla")
+        if bar is not None and self.active:
+            bar.shown(("Selección · " if sel else "") + label)
+
+    def _neural_failed(self, err):
+        self.win.flash(f"Lectura en voz alta: {err}", 8000)
+        self.stop()
+
+    def pause(self, on):
+        self.paused = on
+        if self.neural is not None:
+            self.neural.pause(on)
+        elif self._tts is not None:
+            self._tts.pause() if on else self._tts.resume()
+        elif self.proc is not None and self.proc.state() != QProcess.NotRunning:
+            import signal
+            os.kill(self.proc.processId(), signal.SIGSTOP if on else signal.SIGCONT)
+
+    def voice_changed(self):
+        if not self.active:
+            return
+        if self.neural is not None and self.neural_ready():
+            self.neural.restart(voice=self._voice())
+        else:                                     # cambio de motor: reanudar en la página en curso
+            dw = self.dw
+            page = self.neural.items[self.neural.i]["pno"] if self.neural and self.neural.items[self.neural.i:] \
+                else self.page
+            self.stop(quiet=True)
+            dw.view.go_to(page)
+            dw.view.sel_text = {}
+            self.start(dw)
+
+    def speed_changed(self):
+        if self.active and self.neural is not None:
+            self.neural.restart(speed=self._speed())
+        elif self._tts is not None:
+            self._set_rate()
+
+    def _set_rate(self):
+        if abs(self._speed() - 1) > 1e-3 and hasattr(self._tts, "setRate"):
+            self._tts.setRate(max(-1.0, min(1.0, self._speed() - 1)))
+
+    def say_system(self, text):
+        """Vista previa de la voz de emergencia."""
+        if self.tts is not None:
+            self.tts.say(text)
+        else:
+            self._spawn(text, None)
 
     def _speak(self):
         if not self.active:
             return
         doc = self.dw.document
-        while self.page < len(doc):
-            text = self.page_text(doc.page(self.page))
-            if text:
-                break
-            self.page += 1
-        if self.page >= len(doc):
-            self.stop()
-            return
-        self.dw.view.go_to(self.page)
-        self.win.flash(f"Leyendo página {self.page + 1}…")
+        if self.selection is not None:            # selección: una sola lectura
+            if self.selection is False:
+                self.stop()
+                return
+            text = self.dw.view.selected_text()
+            self.selection = False
+        else:
+            while self.page < len(doc):
+                text = self.page_text(doc.page(self.page))
+                if text:
+                    break
+                self.page += 1
+            if self.page >= len(doc):
+                self.stop()
+                return
+            self.dw.view.go_to(self.page)
+            self.win.flash(f"Leyendo página {self.page + 1}…")
         if self.tts is not None:
+            self._set_rate()
             self.tts.say(text)
         else:
-            import shutil
-            exe = shutil.which("spd-say")
-            # El texto viene del PDF: con un espacio delante nunca se interpreta como opción («-…»).
-            say = " " + text[:20000]
-            args = ["-w", "-l", "es", say] if exe else ["-v", "es", say]
-            exe = exe or shutil.which("espeak-ng")
-            self.proc = QProcess(self.win)
-            self.proc.finished.connect(self._proc_done)
-            self.proc.start(exe, args)
+            self._spawn(text, self._proc_done)
+
+    def _spawn(self, text, done):
+        import shutil
+        exe = shutil.which("spd-say")
+        # El texto viene del PDF: con un espacio delante nunca se interpreta como opción («-…»).
+        say = " " + text[:20000]
+        sp = self._speed()
+        args = ["-w", "-l", "es", "-r", str(int(max(-100, min(100, (sp - 1) * 100)))), say] if exe \
+            else ["-v", "es", "-s", str(int(175 * sp)), say]
+        exe = exe or shutil.which("espeak-ng")
+        self.proc = QProcess(self.win)
+        if done:
+            self.proc.finished.connect(done)
+        self.proc.start(exe, args)
 
     def _state(self, st):
         from PySide6.QtTextToSpeech import QTextToSpeech
@@ -245,12 +337,26 @@ class Reader:
             self.page += 1
             QTimer.singleShot(200, self._speak)
 
-    def stop(self):
+    def stop(self, quiet=False):
         self.active = False
+        self.selection = None
+        if self.neural is not None:
+            self.neural.stop()
+            self.neural.deleteLater()
+            self.neural = None
         if self._tts is not None:
             self._tts.stop()
         if self.proc is not None and self.proc.state() != QProcess.NotRunning:
+            if self.paused:
+                import signal
+                os.kill(self.proc.processId(), signal.SIGCONT)
             self.proc.kill()
+        self.paused = False
+        if quiet:
+            return
+        if getattr(self.win, "reader_bar", None) is not None:
+            self.win.reader_bar.hide()
+            self.win.reader_bar.cleanup()
         if getattr(self.win, "speak_btn", None) is not None:
             self.win.speak_btn.setChecked(False)
         self.win.flash("Lectura detenida")
@@ -506,6 +612,8 @@ class MainWindow(QMainWindow):
         bl.addSpacing(10)
         bl.addWidget(self._tbtn("present", "Presentación (F5)", lambda: self.do("present")))
         bl.addWidget(self._tbtn("fullscreen", "Pantalla completa (F11)", self.toggle_fullscreen))
+        self.reader_bar = speech.ReaderBar(self)
+        lay.addWidget(self.reader_bar)
         lay.addWidget(self.bottom)
         self._flash = QTimer(self)
         self._flash.setSingleShot(True)
