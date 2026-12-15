@@ -24,10 +24,11 @@ MARGIN = 18
 HANDLE = 5
 
 ONE_SHOT = {"note", "text", "image", "signature", "stamp", "link", "snapshot", "crop", "field-text", "field-check",
-            "field-radio", "field-combo", "field-list", "field-sign", "check", "cross", "dot", "square"}
+            "field-radio", "field-combo", "field-list", "field-sign", "check", "cross", "dot", "square", "digisign"}
 MARKUP = {"highlight", "underline", "strike", "squiggly", "redact-text"}
 DRAG_CREATE = {"line", "arrow", "rect", "oval", "area", "redact", "link", "snapshot", "crop", "image",
-               "field-text", "field-check", "field-radio", "field-combo", "field-list", "field-sign"}
+               "field-text", "field-check", "field-radio", "field-combo", "field-list", "field-sign",
+               "digisign"}
 
 
 class Slot:
@@ -429,7 +430,7 @@ class PageView(QAbstractScrollArea):
                 q.drawPath(path)
             elif d["kind"] == "create" and d.get("cur") is not None:
                 a, b = self.to_view(i, d["start"]), self.to_view(i, d["cur"])
-                q.setPen(QPen(col if d["tool"] not in ("snapshot", "crop", "redact", "link") else QColor(c["accent"]),
+                q.setPen(QPen(col if d["tool"] not in ("snapshot", "crop", "redact", "link", "digisign") else QColor(c["accent"]),
                               1.5, Qt.SolidLine if d["tool"] in ("line", "arrow", "rect", "oval") else Qt.DashLine))
                 fill = QColor(col)
                 fill.setAlpha(60 if d["tool"] == "area" else 0)

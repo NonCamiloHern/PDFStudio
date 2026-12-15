@@ -28,6 +28,7 @@ class DocumentWidget(QWidget):
     stateChanged = Signal()
     message = Signal(str)
     toolReset = Signal()
+    openRequested = Signal(str)
     selectionChanged = Signal()
 
     def __init__(self, document: Document, settings, parent=None):
@@ -48,6 +49,7 @@ class DocumentWidget(QWidget):
             "note": {"color": (1, .8, 0), "opacity": 1.0, "width": 1},
         }
         self._editor = None
+        self._pending_sign = None
         self._build()
         document.add_listener(self._doc_changed)
         self._panel_timer = QTimer(self)
@@ -293,6 +295,13 @@ class DocumentWidget(QWidget):
                     p.draw_line(pt + (-5, -5), pt + (5, 5), color=col, width=1.6)
                     p.draw_line(pt + (-5, 5), pt + (5, -5), color=col, width=1.6)
             self.run_edit("Marca", mark, [pno])
+        elif tool == "digisign":
+            if self._pending_sign:
+                pt = data.get("point")
+                r = data.get("rect") or Rect(pt.x, pt.y, pt.x + 200, pt.y + 60)
+                vals, self._pending_sign = self._pending_sign, None
+                self.toolReset.emit()
+                QTimer.singleShot(0, lambda: self.do_digital_sign(vals, pno, r))
         elif tool == "fill-field":
             self.fill_field(pno, data["xref"], data["rect"])
 
@@ -891,6 +900,84 @@ class DocumentWidget(QWidget):
         task.finished.connect(done)
         task.failed.connect(fail)
         task.start()
+
+    # ------------------------------------------------------- firma digital
+    def signed_source(self, warn=True):
+        """Bytes del PDF a firmar/validar: el archivo en disco si no hay cambios (conserva firmas)."""
+        d = self.document
+        if d.encrypted:
+            raise ValueError("Quita la contraseña del documento antes de firmarlo")
+        if d.path and not d.dirty:
+            return Path(d.path).read_bytes()
+        if warn and d.doc.get_sigflags() > 0 and QMessageBox.question(
+                self, "Firma digital", "El documento tiene cambios sin guardar y contiene firmas: "
+                "las firmas existentes quedarán invalidadas. ¿Continuar?") != QMessageBox.Yes:
+            return None
+        return d.doc.tobytes(garbage=0)
+
+    def digital_sign(self):
+        from ..core import sign
+        if not sign.available():
+            self.error("La firma digital requiere pyHanko (pip install pyhanko)")
+            return
+        try:
+            data = self.signed_source()
+        except ValueError as e:
+            self.error(str(e))
+            return
+        if data is None:
+            return
+        free = [f["name"] for f in sign.signature_fields(data) if not f["signed"]]
+        dlg = dialogs.DigitalSignDialog(self.settings, free, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        vals = dlg.values()
+        if vals["mode"] == "draw":
+            self._pending_sign = vals
+            self.set_tool("digisign")
+            self.message.emit("Dibuja el área de la firma visible en la página")
+            return
+        self.do_digital_sign(vals)
+
+    def do_digital_sign(self, vals, pno=0, rect=None):
+        from ..core import sign
+        try:
+            data = self.signed_source(warn=False)
+            out = self.ask_save_path("Guardar documento firmado", f"{Path(self.document.name).stem}-firmado.pdf")
+            if not out:
+                return None
+            signed = sign.sign_bytes(data, vals["p12"], vals["password"], field=vals.get("field"), page=pno,
+                                     rect=rect if vals["mode"] == "draw" else None, reason=vals["reason"],
+                                     location=vals["location"], contact=vals["contact"],
+                                     certify=vals.get("certify", False))
+            tmp = out + ".tmp"
+            Path(tmp).write_bytes(signed)
+            os.replace(tmp, out)
+        except Exception as e:
+            self.error(f"Firma digital: {e}")
+            return None
+        self.message.emit(f"Documento firmado: {out}")
+        self.openRequested.emit(out)
+        return out
+
+    def verify_signatures(self):
+        from ..core import sign
+        while True:
+            trust = list(self.settings.value("sign/trust", []) or []) if self.settings else []
+            if isinstance(trust, str):
+                trust = [trust]
+            try:
+                res = sign.verify_bytes(self.signed_source(warn=False), trust)
+            except Exception as e:
+                self.error(f"Validar firmas: {e}")
+                return None
+            if self.document.dirty and res:
+                self.message.emit("Hay cambios sin guardar: se valida el estado actual, no el archivo")
+            dlg = dialogs.SignatureReportDialog(res, self)
+            if dlg.exec() == 2 and dlg.trust_file and self.settings:
+                self.settings.setValue("sign/trust", trust + [dlg.trust_file])
+                continue
+            return res
 
     def ask_save_path(self, title, name, filt="PDF (*.pdf)"):
         base = Path(self.document.path).parent if self.document.path else Path.home()

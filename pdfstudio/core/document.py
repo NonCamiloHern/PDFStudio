@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import time
 import uuid
@@ -325,7 +326,12 @@ class Document:
             elif self.encrypted and self.password:
                 # Mantener la protección del original.
                 opts.update(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=self.password, owner_pw=self.password)
-            self.doc.save(tmp, **opts)
+            if (encryption is None and not self.dirty and self.path and os.path.exists(self.path)
+                    and self.doc.get_sigflags() > 0):
+                # Sin cambios y con firmas digitales: copia exacta (reescribir invalidaría las firmas).
+                shutil.copyfile(self.path, tmp)
+            else:
+                self.doc.save(tmp, **opts)
             with open(tmp, "rb+") as f:
                 os.fsync(f.fileno())
             # Verificar que el resultado se abre antes de reemplazar.

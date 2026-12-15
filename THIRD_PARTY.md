@@ -11,6 +11,8 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
 | python-docx 1.2 | MIT | Exportar a Word |
 | openpyxl 3.1 | MIT | Exportar a Excel |
 | python-pptx 1.0 | MIT | Exportar a PowerPoint |
+| pyHanko 0.38 / pyhanko-certvalidator 0.33 | MIT | Firmas digitales PAdES y validación |
+| cryptography, asn1crypto, oscrypto, tzlocal | Apache-2.0/BSD / MIT / MIT / MIT | Dependencias de pyHanko |
 | lxml, Pillow, XlsxWriter, typing_extensions | BSD / HPND / BSD / PSF | Dependencias transitivas |
 | Tesseract OCR (+ spa/eng) | Apache-2.0 | Programa externo (opcional) |
 | LibreOffice | MPL-2.0 | Programa externo para Office→PDF (opcional) |
@@ -20,5 +22,4 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
 - Fuentes: se usan las del sistema; no se incluye ninguna.
 - Qt (LGPL): PySide6 se usa como biblioteca dinámica sustituible. En RPM se usarán los paquetes
   de Fedora (`python3-pyside6`, `python3-pymupdf`).
-- Pendiente antes de publicar: revisar licencias de cualquier dependencia nueva (p. ej. pyHanko,
-  MIT, para firmas criptográficas).
+- pyHanko (MIT) y sus dependencias son compatibles con AGPL-3.0.

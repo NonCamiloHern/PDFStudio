@@ -72,6 +72,8 @@ def ribbon_spec():
         ("Proteger", [("encrypt", "Contraseña", "lock", A), ("decrypt", "Quitar contraseña", "unlock", A), "|",
                       ("redact", "Redactar área", "redact", T), ("redact-text", "Redactar texto", "text-select", T),
                       ("apply-redact", "Aplicar redacción", "shield", A), "|",
+                      ("digital-sign", "Firma digital", "certificate", A), ("verify-sign", "Validar firmas", "verified", A),
+                      "|",
                       ("scrub", "Borrar metadatos", "metadata", A), ("flatten", "Aplanar", "flatten", A)]),
         ("Herramientas", [("ocr", "OCR", "ocr", A), ("compress", "Comprimir", "compress", A),
                           ("batch", "Lotes", "batch", A), "|", ("speak", "Leer en voz alta", "speak", A),
@@ -652,6 +654,7 @@ class MainWindow(QMainWindow):
         dw = DocumentWidget(doc, self.settings)
         dw.stateChanged.connect(self._update_state)
         dw.message.connect(self.flash)
+        dw.openRequested.connect(lambda p: QTimer.singleShot(0, lambda: self.open_path(p)))
         dw.toolReset.connect(lambda: self.set_tool("select", finish=False))
         dw.selectionChanged.connect(self._selection_changed)
         self.docs.addWidget(dw)
@@ -741,6 +744,12 @@ class MainWindow(QMainWindow):
         return self._write(dw, f)
 
     def _write(self, dw, path):
+        if dw.document.dirty and dw.document.doc.get_sigflags() > 0 and not getattr(dw, "_sig_warned", False):
+            if QMessageBox.question(self, APP_NAME, "Este documento contiene firmas digitales. Guardar los cambios "
+                                    "las invalidará (la validación indicará que fue modificado). ¿Guardar?") \
+                    != QMessageBox.Yes:
+                return False
+            dw._sig_warned = True
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             dw.document.save(path)
@@ -1040,6 +1049,10 @@ class MainWindow(QMainWindow):
             self.encrypt(dw)
         elif a == "decrypt":
             self.decrypt(dw)
+        elif a == "digital-sign":
+            dw.digital_sign()
+        elif a == "verify-sign":
+            dw.verify_signatures()
         elif a == "apply-redact":
             dw.apply_redactions()
         elif a == "scrub":

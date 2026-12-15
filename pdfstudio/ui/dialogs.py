@@ -649,3 +649,161 @@ class MarkdownDialog(QDialog):
 
     def values(self):
         return self.opts.values()
+
+
+CERT_DIR = DATA_DIR / "certificates"
+
+
+class CreateCertDialog(QDialog):
+    """Crea un certificado autofirmado PKCS#12 (para pruebas o uso interno)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Crear certificado autofirmado")
+        f = QFormLayout(self)
+        self.name = QLineEdit(os.environ.get("USER", ""))
+        self.email = QLineEdit()
+        self.org = QLineEdit()
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.Password)
+        self.pw2 = QLineEdit()
+        self.pw2.setEchoMode(QLineEdit.Password)
+        for lab, w in (("Nombre", self.name), ("Correo", self.email), ("Organización", self.org),
+                       ("Contraseña", self.pw), ("Repetir", self.pw2)):
+            f.addRow(lab, w)
+        note = QLabel("Un certificado autofirmado garantiza la integridad, pero los lectores no lo reconocen "
+                      "como de confianza salvo que importen su certificado público.")
+        note.setWordWrap(True)
+        note.setProperty("muted", True)
+        f.addRow(note)
+        f.addRow(buttons(self, "Crear"))
+        self.path = None
+
+    def accept(self):
+        if not self.name.text().strip():
+            QMessageBox.warning(self, self.windowTitle(), "Indica un nombre")
+            return
+        if self.pw.text() != self.pw2.text() or len(self.pw.text()) < 4:
+            QMessageBox.warning(self, self.windowTitle(), "Las contraseñas no coinciden o tienen menos de 4 caracteres")
+            return
+        from ..core import sign
+        CERT_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(CERT_DIR, 0o700)
+        safe = "".join(c if c.isalnum() else "_" for c in self.name.text().strip())[:40]
+        self.path = str(CERT_DIR / f"{safe}-{int(time.time())}.p12")
+        sign.create_self_signed(self.path, self.name.text().strip(), self.pw.text(), self.email.text().strip(),
+                                self.org.text().strip())
+        super().accept()
+
+
+class DigitalSignDialog(QDialog):
+    """Firma digital PAdES: certificado PKCS#12, contraseña, motivo y tipo de firma."""
+
+    def __init__(self, settings, fields=(), parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Firma digital")
+        self.settings = settings
+        f = QFormLayout(self)
+        row = QHBoxLayout()
+        self.cert = QLineEdit(settings.value("sign/cert", "") if settings else "")
+        self.cert.setPlaceholderText("Archivo .p12 / .pfx")
+        browse = QPushButton("Examinar…")
+        browse.clicked.connect(self._browse)
+        create = QPushButton("Crear…")
+        create.setToolTip("Crear un certificado autofirmado")
+        create.clicked.connect(self._create)
+        row.addWidget(self.cert, 1)
+        row.addWidget(browse)
+        row.addWidget(create)
+        f.addRow("Certificado", row)
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.Password)
+        f.addRow("Contraseña", self.pw)
+        self.reason = QLineEdit(settings.value("sign/reason", "") if settings else "")
+        self.location = QLineEdit(settings.value("sign/location", "") if settings else "")
+        self.contact = QLineEdit()
+        f.addRow("Motivo", self.reason)
+        f.addRow("Ubicación", self.location)
+        f.addRow("Contacto", self.contact)
+        self.mode = QComboBox()
+        self.mode.addItem("Visible: dibujar el área en la página", ("draw", None))
+        self.mode.addItem("Invisible", ("invisible", None))
+        for name in fields:
+            self.mode.addItem(f"Campo de firma «{name}»", ("field", name))
+        if fields:
+            self.mode.setCurrentIndex(2)
+        f.addRow("Tipo", self.mode)
+        self.certify = QCheckBox("Certificar (solo se permitirá rellenar formularios después)")
+        f.addRow(self.certify)
+        f.addRow(buttons(self, "Firmar"))
+        self.resize(520, 0)
+
+    def _browse(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Certificado", str(CERT_DIR if CERT_DIR.exists() else Path.home()),
+                                           "PKCS#12 (*.p12 *.pfx)")
+        if p:
+            self.cert.setText(p)
+
+    def _create(self):
+        dlg = CreateCertDialog(self)
+        if dlg.exec() == QDialog.Accepted:
+            self.cert.setText(dlg.path)
+            self.pw.setText(dlg.pw.text())
+
+    def accept(self):
+        from ..core import sign
+        try:
+            sign.certificate_info(self.cert.text(), self.pw.text())
+        except (ValueError, OSError) as e:
+            QMessageBox.warning(self, self.windowTitle(), str(e))
+            return
+        if self.settings:
+            self.settings.setValue("sign/cert", self.cert.text())
+            self.settings.setValue("sign/reason", self.reason.text())
+            self.settings.setValue("sign/location", self.location.text())
+        super().accept()
+
+    def values(self):
+        mode, field = self.mode.currentData()
+        return {"p12": self.cert.text(), "password": self.pw.text(), "reason": self.reason.text(),
+                "location": self.location.text(), "contact": self.contact.text(), "mode": mode, "field": field,
+                "certify": self.certify.isChecked()}
+
+
+class SignatureReportDialog(QDialog):
+    """Resultado de la validación de firmas."""
+
+    def __init__(self, results, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Validación de firmas")
+        lay = QVBoxLayout(self)
+        if not results:
+            lay.addWidget(QLabel("El documento no contiene firmas digitales."))
+        for r in results:
+            ok = r.get("ok")
+            box = QLabel()
+            box.setWordWrap(True)
+            box.setTextFormat(Qt.RichText)
+            col = "#34c759" if ok and r.get("trusted") else ("#ff9500" if ok else "#ff3b30")
+            when = (r.get("time") or "—").replace("T", " ")[:19]
+            box.setText(f"<b style='color:{col}'>{'✔' if ok else '✖'} {r['field']}</b> — {r.get('signer') or '?'}"
+                        f"<br>Fecha: {when}" + (f"<br>Motivo: {r['reason']}" if r.get("reason") else "") +
+                        f"<br>{r['summary']}")
+            lay.addWidget(box)
+        self.trust_file = None
+        row = QHBoxLayout()
+        trust = QPushButton("Confiar en un certificado…")
+        trust.setToolTip("Importar el certificado público (PEM/DER) del firmante como de confianza")
+        trust.clicked.connect(self._trust)
+        row.addWidget(trust)
+        row.addStretch(1)
+        row.addWidget(buttons(self))
+        lay.addLayout(row)
+        self.resize(520, 0)
+
+    def _trust(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Certificado de confianza", str(Path.home()),
+                                           "Certificados (*.pem *.crt *.cer *.der)")
+        if p:
+            self.trust_file = p
+            self.done(2)
