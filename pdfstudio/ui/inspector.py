@@ -67,6 +67,7 @@ class InspectorPanel(QScrollArea):
         self.w = {}
         body = QWidget()
         body.setObjectName("InspectorBody")
+        self._building = body
         self.lay = QVBoxLayout(body)
         self.lay.setContentsMargins(12, 12, 12, 12)
         self.lay.setSpacing(8)
@@ -164,7 +165,8 @@ class InspectorPanel(QScrollArea):
             lab.setWordWrap(True)
 
     def _body_labels(self):
-        return [w for w in self.findChildren(QLabel)]
+        # El cuerpo en construcción aún no es hijo del panel (setWidget llega al final de refresh).
+        return getattr(self, "_building", self).findChildren(QLabel)
 
     def _annot(self, sel):
         page = self.dw.document.page(sel["pno"])

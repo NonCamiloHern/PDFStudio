@@ -337,3 +337,28 @@ def test_xlsx_docx_export_fast_on_image_pages(tmp_path):
     convert.to_xlsx(d, str(tmp_path / "a.xlsx"))
     convert.to_docx(d, str(tmp_path / "a.docx"))
     assert time.time() - t < 3         # antes de 0.9.1: más de 12 s
+
+
+def test_fit_width_mixed_orientation_and_inspector_wrap(win, tmp_path):
+    """«Ajustar ancho» con páginas verticales y apaisadas deja la página actual entera a la vista
+    (antes quedaba cortada a la derecha) y el inspector no desborda su ancho."""
+    from pdfstudio.ui.inspector import InspectorPanel
+    d = pymupdf.open()
+    d.new_page(width=595, height=842).insert_text((72, 72), "Vertical", fontsize=12)
+    d.new_page(width=842, height=595).insert_text((72, 72), "Apaisada", fontsize=12)
+    f = tmp_path / "mixto.pdf"
+    d.save(f)
+    dw = win.open_path(str(f))
+    dw.toggle_inspector(True)
+    pump(150)
+    v = dw.view
+    assert v.fit == "width"
+    for pno in (0, 1):
+        v.go_to(pno)
+        v.relayout(keep=True)
+        pump(30)
+        s = v.slots[pno]
+        x = s.x - v.horizontalScrollBar().value() + v._xoff()
+        assert x >= 0 and x + s.w <= v.viewport().width() + 1, (pno, x, s.w, v.viewport().width())
+    ins = dw.findChild(InspectorPanel)
+    assert ins.widget().minimumSizeHint().width() <= ins.viewport().width()

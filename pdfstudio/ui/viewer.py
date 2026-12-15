@@ -141,6 +141,11 @@ class PageView(QAbstractScrollArea):
         self._update_scrollbars()
         if anchor:
             self._restore_anchor(anchor)
+        if self.fit and n:
+            # Páginas mixtas (verticales y apaisadas): el contenido mide lo que la más ancha; al
+            # ajustar, centrar la página actual en lugar de dejarla cortada a la derecha.
+            s = slots[min(self.current, n - 1)] or next(x for x in slots if x)
+            self.horizontalScrollBar().setValue(int(s.x + s.w / 2 - self.viewport().width() / 2))
         self.zoomChanged.emit(self.zoom)
         self._place_overlays()
         self.viewport().update()

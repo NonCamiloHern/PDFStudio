@@ -22,10 +22,12 @@ def _chevrons(color):
 
 LIGHT = dict(bg="#f5f5f7", window="#ececee", surface="#ffffff", surface2="#f2f2f4", text="#1d1d1f",
              muted="#6e6e73", line="#dcdce0", hover="#e3e3e8", press="#d6d6dc", accent="#007aff",
-             accent_text="#ffffff", canvas="#e4e4e8", selection="#cfe3ff", shadow="#00000026", danger="#ff3b30")
+             accent_text="#ffffff", canvas="#e4e4e8", selection="#cfe3ff", shadow="#00000026", danger="#ff3b30",
+             scroll="rgba(0, 0, 0, 0.24)", scroll_hover="rgba(0, 0, 0, 0.45)")
 DARK = dict(bg="#1e1e20", window="#2a2a2d", surface="#2c2c2e", surface2="#333336", text="#f2f2f7",
             muted="#a1a1a6", line="#3d3d41", hover="#3a3a3d", press="#47474b", accent="#0a84ff",
-            accent_text="#ffffff", canvas="#161618", selection="#264f78", shadow="#00000080", danger="#ff453a")
+            accent_text="#ffffff", canvas="#161618", selection="#264f78", shadow="#00000080", danger="#ff453a",
+            scroll="rgba(255, 255, 255, 0.24)", scroll_hover="rgba(255, 255, 255, 0.48)")
 
 _current = {"dark": False}
 
@@ -150,8 +152,8 @@ QToolTip {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle {{ background: {c['muted']}; border-radius: 3px; min-height: 30px; min-width: 30px; }}
-QScrollBar::handle:hover {{ background: {c['text']}; }}
+QScrollBar::handle {{ background: {c['scroll']}; border-radius: 3px; min-height: 30px; min-width: 30px; }}
+QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {c['scroll_hover']}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {c['line']}; border-radius: 2px; }}
