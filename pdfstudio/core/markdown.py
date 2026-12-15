@@ -54,11 +54,23 @@ class MdOptions:
     strip_headers: bool = True
     front_matter: bool = True
     min_image: float = 40          # pt: imágenes más pequeñas se ignoran
+    profile: str = "faithful"      # faithful (fiel) | llm (optimizado para LLM)
 
     @classmethod
     def from_dict(cls, d: dict | None):
         d = dict(d or {})
-        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        base = dict(PROFILES.get(d.get("profile", "faithful"), {}))
+        base.update(d)
+        return cls(**{k: v for k, v in base.items() if k in cls.__dataclass_fields__})
+
+
+# Perfiles: «fiel» conserva formato, imágenes y referencias de página; «LLM» produce
+# texto compacto (sin énfasis, superíndices de cita, imágenes ni comentarios HTML).
+PROFILES = {
+    "faithful": {},
+    "llm": {"images": False, "figures": False, "page_refs": False, "front_matter": True},
+}
+PROFILE_NAMES = {"faithful": "Fiel al documento", "llm": "Optimizado para LLM"}
 
 
 # ------------------------------------------------------------------ limpieza
@@ -109,6 +121,7 @@ def _key(text: str) -> str:
     return re.sub(r"[\W\d_]+", "", clean(text).lower())
 
 
+RE_SECTION = re.compile(r"^((?:\d{1,2}\.){0,4}\d{1,2})\.?(?:\s*\|)?\s+[A-ZÁÉÍÓÚÑ¿¡]")
 RE_PAGENUM = re.compile(r"^\W*((página|page|pág\.?|p\.)\s*)?(\d{1,5}|[ivxlcdm]{1,7})(\s*(de|of|/)\s*\d{1,5})?\W*$", re.I)
 
 
@@ -255,11 +268,22 @@ class Analysis:
                 return 0
         if not re.search(r"[A-Za-zÀ-ÿ]", t):
             return 0
+        m = RE_SECTION.match(t)
         for i, s in enumerate(self.levels):
             if size >= s - .45:
-                return i + 1
+                # «5.1» con el mismo tamaño que «5»: un nivel más profundo
+                return min(i + 1 + (m.group(1).rstrip(".").count(".") if m else 0), 6)
+        base = len(self.levels)
+        if (m and nlines <= 2 and len(t) < 120 and size >= self.body - .6 and not t.endswith((".", ",", ";"))
+                and (bold or (nlines == 1 and "," not in t)) and len(t.split()) <= 14):
+            # numeración de sección: «2» → nivel base+1, «2.1» → base+2…
+            return min(base + 1 + m.group(1).rstrip(".").count("."), 6)
         if bold and size >= self.body - .6 and nlines <= 2 and len(t) < 120 and not t.endswith("."):
-            return min(len(self.levels) + 1, 4) if self.levels else 2
+            return min(base + 1, 4) if self.levels else 2
+        letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", t)
+        if (nlines == 1 and len(letters) >= 4 and letters.isupper() and len(t) < 80 and size >= self.body - .6
+                and not t.endswith((".", ",", ";", "-")) and len(t.split()) <= 10):
+            return min(base + 1, 4) if self.levels else 2
         return 0
 
 
@@ -368,6 +392,13 @@ class Converter:
                         items.append(Item("table", r, md=md))
                         blocked.append(r)
                         self.stats["tables"] += 1
+            for r, grid in find_borderless_tables(page.get_text("words", flags=TEXT_FLAGS), blocked):
+                md = rows_md(grid)
+                if md:
+                    items.append(Item("table", r, md=md))
+                    blocked.append(r)
+                    self.stats["tables"] += 1
+                    self.stats["borderless"] += 1
         # imágenes y figuras
         if self.opts.images and self.img_dir and not scanned:
             for info in page.get_image_info(xrefs=True):
@@ -507,14 +538,14 @@ class Converter:
         if is_list:
             md = "\n".join(self._list_item(g, links) for g in items)
             return {"kind": "list", "md": md, "pno": pno}
-        md = inline(lines, links, mono=not self._ocr_page)
+        md = inline(lines, links, mono=not self._ocr_page, plain=self.opts.profile == "llm")
         if md.startswith("|"):
             md = "\\" + md
         return {"kind": "para", "md": md, "pno": pno, "style": (round(dom["size"]), dom["font"]),
                 "open": len(plain) >= 50 and not re.search(r"[.!?:;»”\")\]]\s*$", plain), "lower": plain[:1].islower()}
 
     def _list_item(self, lines, links):
-        t = inline(lines, links, mono=not self._ocr_page)
+        t = inline(lines, links, mono=not self._ocr_page, plain=self.opts.profile == "llm")
         m = RE_BULLET.match(t.replace("\\*", "*").replace("\\-", "-"))
         if m:
             t = t.replace("\\*", "*", 1) if t.startswith("\\*") else t
@@ -571,11 +602,30 @@ class Converter:
                 elif b["kind"] in ("heading", "list", "code"):
                     prev_para = None
             out.append((pno, page_md))
+        normalize_headings([b for _p, bl in out for b in bl])
         return out
 
     def page_text(self, page_md, pno):
         parts = [f"<!-- página {pno + 1} -->"] if self.opts.page_refs else []
         return "\n\n".join(parts + [b["md"] for b in page_md])
+
+
+def normalize_headings(blocks):
+    """Jerarquía coherente: los niveles usados se compactan (sin huecos: 1,3,4 → 1,2,3)
+    y ningún encabezado baja más de un nivel respecto al anterior."""
+    heads = [b for b in blocks if b["kind"] == "heading"]
+    if not heads:
+        return
+    lv = lambda b: len(b["md"]) - len(b["md"].lstrip("#"))  # noqa: E731
+    used = sorted({lv(b) for b in heads})
+    remap = {v: i + 1 for i, v in enumerate(used)}
+    prev = 0
+    for b in heads:
+        n = remap[lv(b)]
+        if n > prev + 1:
+            n = prev + 1
+        b["md"] = "#" * n + b["md"][lv(b):]
+        b["level"] = prev = n
 
 
 def table_suspect(t, words) -> bool:
@@ -637,7 +687,10 @@ def find_good_tables(page):
 
 
 def table_md(t) -> str:
-    rows = t.extract()
+    return rows_md(t.extract())
+
+
+def rows_md(rows) -> str:
     rows = [[re.sub(r"\s+", " ", clean(c or "")).strip().replace("|", "\\|") for c in r] for r in rows]
     rows = [r for r in rows if any(r)]
     if len(rows) < 2:
@@ -653,7 +706,106 @@ def table_md(t) -> str:
     return "\n".join(lines)
 
 
-def inline(lines, links, mono=True) -> str:
+def find_borderless_tables(words, blocked=()):
+    """Tablas sin líneas: filas visuales cuyas palabras forman celdas separadas por
+    canales verticales vacíos comunes a todas las filas. Devuelve [(Rect, filas)].
+    Criterios conservadores (≥3 filas, celdas cortas, columnas llenas) para no
+    convertir en tabla texto a dos columnas o listas."""
+    ws = [w for w in words if w[4].strip() and not any(Rect(w[:4]).intersects(b) for b in blocked)]
+    if len(ws) < 6:
+        return []
+    ws.sort(key=lambda w: ((w[1] + w[3]) / 2, w[0]))
+    vrows = []                       # [y0, y1, [palabras]]
+    for w in ws:
+        h = w[3] - w[1]
+        if vrows:
+            r = vrows[-1]
+            ov = min(r[1], w[3]) - max(r[0], w[1])
+            if ov > .5 * min(h, r[1] - r[0]):
+                r[2].append(w)
+                r[0], r[1] = min(r[0], w[1]), max(r[1], w[3])
+                continue
+        vrows.append([w[1], w[3], [w]])
+    rows = []                        # (y0, y1, [celdas (x0, x1, palabras)])
+    for y0, y1, rw in vrows:
+        rw.sort(key=lambda w: w[0])
+        hgt = sorted(w[3] - w[1] for w in rw)[len(rw) // 2]
+        cells = [[rw[0][0], rw[0][2], [rw[0]]]]
+        for w in rw[1:]:
+            if w[0] - cells[-1][1] > max(hgt * 1.0, 6):
+                cells.append([w[0], w[2], [w]])
+            else:
+                cells[-1][1] = max(cells[-1][1], w[2])
+                cells[-1][2].append(w)
+        rows.append((y0, y1, cells, hgt))
+    out, i = [], 0
+    while i < len(rows):
+        if len(rows[i][2]) < 2:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(rows):
+            gap = rows[j][0] - rows[j - 1][1]
+            if gap > rows[j - 1][3] * 2.2:
+                break
+            if len(rows[j][2]) < 2:
+                # fila de una celda entre filas de tabla: continuación de una celda
+                if (j + 1 < len(rows) and len(rows[j + 1][2]) >= 2
+                        and rows[j + 1][0] - rows[j][1] <= rows[j][3] * 2.2):
+                    j += 1
+                    continue
+                break
+            j += 1
+        tab = _borderless_table(rows[i:j])
+        if tab:
+            out.append(tab)
+        i = j
+    return out
+
+
+def _borderless_table(run):
+    multi = [r for r in run if len(r[2]) >= 2]
+    if len(multi) < 3:
+        return None
+    # columnas = intervalos de x cubiertos por celdas (los canales vacíos separan)
+    iv = sorted((c[0], c[1]) for r in multi for c in r[2])
+    cols = [list(iv[0])]
+    for a, b in iv[1:]:
+        if a <= cols[-1][1] + 1:
+            cols[-1][1] = max(cols[-1][1], b)
+        else:
+            cols.append([a, b])
+    if len(cols) < 2 or len(cols) > 15:
+        return None
+    grid = []
+    for y0, y1, cells, h in run:
+        row = [""] * len(cols)
+        for x0, x1, wds in cells:
+            k = max(range(len(cols)), key=lambda q: min(x1, cols[q][1]) - max(x0, cols[q][0]))
+            row[k] = (row[k] + " " + " ".join(w[4] for w in sorted(wds, key=lambda w: w[5:8]))).strip()
+        if len(cells) < 2 and grid:   # continuación de celda
+            for k, v in enumerate(row):
+                if v:
+                    grid[-1][k] = (grid[-1][k] + " " + v).strip()
+            continue
+        grid.append(row)
+    n, m = len(grid), len(cols)
+    filled = sum(1 for r in grid for c in r if c)
+    words = sum(len(c.split()) for r in grid for c in r if c)
+    if filled < n * m * .6 or any(sum(1 for r in grid if r[k]) < n * .5 for k in range(m)):
+        return None
+    if words / max(filled, 1) > (3 if m == 2 else 5):
+        return None
+    body = [c for r in grid[1:] for c in r if c]
+    if sum(1 for c in body if c[:1].islower()) > len(body) * .25:
+        return None                    # texto corrido en columnas (líneas que continúan), no celdas
+    if m == 2 and all(RE_BULLET.match(r[0] + " x") or RE_NUMBER.match(r[0] + " x") for r in grid if r[0]):
+        return None                    # lista numerada o con viñetas
+    rect = Rect(min(c[0] for r in multi for c in r[2]), run[0][0], max(c[1] for r in multi for c in r[2]), run[-1][1])
+    return rect, grid
+
+
+def inline(lines, links, mono=True, plain=False) -> str:
     """Texto de un párrafo con **negrita**, *cursiva*, `código`, <sup>, enlaces.
     Las líneas se unen con espacio; los guiones de partición ya los quitó MuPDF."""
     runs = []   # [texto, b, i, mono, sup, uri]
@@ -692,7 +844,13 @@ def inline(lines, links, mono=True) -> str:
             out.append(" " if t else "")
             continue
         lead, trail = t[:len(t) - len(t.lstrip())], t[len(t.rstrip()):]
-        if mono:
+        if plain:
+            if sup and re.fullmatch(r"[\d,\-–*†‡§]+", core):
+                out.append(trail[:1])          # llamada de cita/nota: ruido para un LLM
+                continue
+            s = unicodedata.normalize("NFKC", core)
+            s = "`" + s.replace("`", "'") + "`" if mono else _esc(s)
+        elif mono:
             s = "`" + core.replace("`", "'") + "`"
         else:
             s = _esc(core)

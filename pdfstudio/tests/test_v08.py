@@ -106,3 +106,80 @@ def test_sign_gui_draw_area_and_validate(win, sample, p12, tmp_path, monkeypatch
     copy = tmp_path / "copia.pdf"
     sdw.document.save(str(copy))
     assert sign.verify_file(str(copy))[0]["ok"]
+
+
+# ------------------------------------------------------------- Markdown
+def _borderless_page(d, rotate=False):
+    rows = [["Glucosa (mg/dL)", "Insulina", "Vigilancia"], ["< 150", "Ninguna", "Cada 4 h"],
+            ["150 a 200", "5 unidades", "Cada 2 h"], ["201 a 250", "10 unidades", "Cada hora"],
+            ["> 250", "15 unidades", "Continua"]]
+    p = d.new_page()
+    p.insert_text((72, 80), "Ajuste de insulina", fontname="hebo", fontsize=16)
+    p.insert_textbox(pymupdf.Rect(72, 100, 520, 160), "El esquema siguiente se aplica a pacientes "
+                     "hospitalizados con hiperglucemia persistente durante el ingreso.", fontsize=10)
+    for i, r in enumerate(rows):
+        for j, c in enumerate(r):
+            p.insert_text((72 + j * 150, 200 + i * 16), c, fontsize=10, fontname="hebo" if i == 0 else "helv")
+    if rotate:
+        p.set_rotation(90)
+    return p
+
+
+def test_markdown_borderless_and_rotated_tables(tmp_path):
+    from pdfstudio.core.markdown import to_markdown, find_borderless_tables
+    d = pymupdf.open()
+    _borderless_page(d)
+    md = to_markdown(d, None, {"images": False, "ocr": "never"})["markdown"]
+    assert "| Glucosa (mg/dL) | Insulina | Vigilancia |" in md
+    assert "| 201 a 250 | 10 unidades | Cada hora |" in md
+    # texto corrido a dos columnas no es una tabla
+    d2 = pymupdf.open()
+    p = d2.new_page()
+    txt = ("el paciente presenta una evolución favorable con el tratamiento y continúa en observación "
+           "durante varios días ") * 6
+    p.insert_textbox(pymupdf.Rect(50, 60, 290, 600), txt, fontsize=10)
+    p.insert_textbox(pymupdf.Rect(310, 60, 550, 600), txt, fontsize=10)
+    assert find_borderless_tables(p.get_text("words")) == []
+    # lista numerada tampoco
+    p2 = d2.new_page()
+    for i in range(5):
+        p2.insert_text((72, 100 + i * 16), f"{i + 1}.", fontsize=10)
+        p2.insert_text((110, 100 + i * 16), f"Paso número {i + 1}", fontsize=10)
+    assert find_borderless_tables(p2.get_text("words")) == []
+    # página girada (tabla apaisada): texto vertical → se endereza y se detecta
+    d3 = pymupdf.open()
+    src = pymupdf.open()
+    _borderless_page(src)
+    pg = d3.new_page(width=842, height=595)
+    pg.show_pdf_page(pymupdf.Rect(123, -123, 719, 719), src, 0, rotate=90)
+    md3 = to_markdown(d3, None, {"images": False, "ocr": "never"})["markdown"]
+    assert "| 150 a 200 | 5 unidades | Cada 2 h |" in md3
+
+
+def test_markdown_heading_hierarchy_and_profiles(tmp_path):
+    from pdfstudio.core.markdown import to_markdown
+    d = pymupdf.open()
+    p = d.new_page()
+    y = 70
+    body = "Texto del cuerpo con suficiente longitud para fijar el tamaño habitual del documento"
+    for text, size, font in [("Guía clínica", 20, "hebo"), ("1 Introducción", 10, "helv"), (body + ".", 10, "helv"),
+                             ("1.1 Antecedentes", 10, "helv"), (body + " y su contexto.", 10, "helv"),
+                             ("MÉTODOS", 10, "helv"), (body + " en la sección final.", 10, "helv"),
+                             ("1. J. Pérez, A. López, Revista, 2020", 10, "helv")]:
+        p.insert_text((72, y), text, fontsize=size, fontname=font)
+        y += 40
+    p.insert_htmlbox(pymupdf.Rect(72, y, 520, y + 60), "<p style='font-size:10pt'>Resultado importante<sup>12</sup>"
+                     " del estudio <b>en negrita</b> dentro del párrafo final.</p>")
+    md = to_markdown(d, None, {"images": False, "ocr": "never"})["markdown"]
+    heads = [l for l in md.splitlines() if l.startswith("#")]
+    assert heads[:4] == ["# Guía clínica", "## 1 Introducción", "### 1.1 Antecedentes", "## MÉTODOS"]
+    assert not any("Pérez" in h for h in heads)      # referencia, no encabezado
+    assert "<!-- página 1 -->" in md and "<sup>12</sup>" in md and "**en negrita**" in md
+    llm = to_markdown(d, None, {"profile": "llm", "ocr": "never"})["markdown"]
+    assert "<!--" not in llm and "<sup>" not in llm and "**" not in llm
+    assert "Resultado importante del estudio en negrita dentro" in llm and "## 1 Introducción" in llm
+    # salto de niveles: ### sin ## previo se compacta
+    from pdfstudio.core.markdown import normalize_headings
+    bl = [{"kind": "heading", "md": "# A"}, {"kind": "heading", "md": "### B"}, {"kind": "heading", "md": "#### C"}]
+    normalize_headings(bl)
+    assert [b["md"] for b in bl] == ["# A", "## B", "### C"]

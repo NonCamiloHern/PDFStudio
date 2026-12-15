@@ -592,6 +592,13 @@ class MarkdownOptionsWidget(QWidget):
         super().__init__(parent)
         f = QFormLayout(self)
         f.setContentsMargins(0, 0, 0, 0)
+        from ..core.markdown import PROFILE_NAMES
+        self.profile = QComboBox()
+        for k, v in PROFILE_NAMES.items():
+            self.profile.addItem(v, k)
+        self.profile.setToolTip("Fiel: conserva formato, imágenes y referencias de página.\n"
+                                "LLM: texto compacto sin énfasis, llamadas de cita, imágenes ni comentarios.")
+        f.addRow("Perfil", self.profile)
         self.images = QCheckBox("Exportar imágenes y figuras a una carpeta asociada")
         self.images.setChecked(True)
         self.page_refs = QCheckBox("Incluir referencias de página (<!-- página N -->)")
@@ -619,13 +626,19 @@ class MarkdownOptionsWidget(QWidget):
         self.split.currentIndexChanged.connect(lambda: self.split_pages.setEnabled(self.split.currentData() == "pages"))
         for w in (self.images, self.page_refs, self.strip, self.tables):
             f.addRow(w)
+        self.profile.currentIndexChanged.connect(self._profile_changed)
         f.addRow("OCR", self.ocr)
         f.addRow("Idioma OCR", self.lang)
         f.addRow("Dividir", self.split)
         f.addRow("Tamaño del rango", self.split_pages)
 
+    def _profile_changed(self):
+        llm = self.profile.currentData() == "llm"
+        self.images.setChecked(not llm)
+        self.page_refs.setChecked(not llm)
+
     def values(self) -> dict:
-        return {"images": self.images.isChecked(), "page_refs": self.page_refs.isChecked(),
+        return {"profile": self.profile.currentData(), "images": self.images.isChecked(), "page_refs": self.page_refs.isChecked(),
                 "strip_headers": self.strip.isChecked(), "tables": self.tables.isChecked(),
                 "ocr": self.ocr.currentData(), "language": self.lang.currentData(),
                 "split": self.split.currentData(), "split_pages": self.split_pages.value()}
