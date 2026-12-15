@@ -31,6 +31,9 @@ MAX_EPOCHS = 6
 RECOVERY_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "pdfstudio" / "recovery"
 
 
+TEXT_CACHE_PAGES = 400      # páginas con palabras en caché (búsqueda/selección)
+
+
 class DocumentError(Exception):
     pass
 
@@ -156,6 +159,8 @@ class Document:
         if w is None:
             w = self.doc[n].get_text("words", sort=False)
             self._text_cache[key] = w
+            if len(self._text_cache) > TEXT_CACHE_PAGES:     # LRU aproximada: la más antigua fuera
+                self._text_cache.pop(next(iter(self._text_cache)))
         return w
 
     # ---------------------------------------------------------------- edición

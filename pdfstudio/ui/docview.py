@@ -223,6 +223,7 @@ class DocumentWidget(QWidget):
         return out
 
     def _page_changed(self, p):
+        self.rm.focus(p)
         self.thumbs.set_current(p)
         self.stateChanged.emit()
 

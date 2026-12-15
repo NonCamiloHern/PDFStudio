@@ -65,3 +65,11 @@ def new_page(doc, pno=-1, width=595, height=842):
     if hasattr(doc, "_reset_page_refs"):
         doc._reset_page_refs()
     return doc[pos]
+
+
+# Almacén interno de MuPDF (fuentes, imágenes decodificadas): limitado a 128 MB; por defecto
+# crece hasta 256 MB por proceso.
+try:
+    pymupdf.TOOLS.store_maxsize = 128 * 1024 * 1024
+except Exception:
+    pass

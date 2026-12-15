@@ -7,6 +7,7 @@ más que el tiempo de renderizar una página.
 """
 from __future__ import annotations
 
+import os
 from collections import OrderedDict
 
 import pymupdf
@@ -21,40 +22,83 @@ def pix_to_qimage(pix: pymupdf.Pixmap) -> QImage:
     return QImage(pix.samples, pix.width, pix.height, pix.stride, fmt).copy()
 
 
-class LRU:
+def _ram_bytes():
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        return 8 << 30
+
+
+class Pool:
+    """Presupuesto de memoria compartido por todas las pestañas (LRU global): abrir más
+    documentos no multiplica la memoria de imágenes."""
+
     def __init__(self, budget_bytes):
         self.budget = budget_bytes
         self.used = 0
         self.d = OrderedDict()
 
-    def get(self, k):
-        v = self.d.get(k)
-        if v is not None:
-            self.d.move_to_end(k)
-        return v
-
-    def put(self, k, img: QImage):
-        if k in self.d:
-            self.used -= self.d.pop(k).sizeInBytes()
-        self.d[k] = img
-        self.used += img.sizeInBytes()
-        while self.used > self.budget and len(self.d) > 1:
+    def trim(self, keep=1):
+        while self.used > self.budget and len(self.d) > keep:
             _, old = self.d.popitem(last=False)
             self.used -= old.sizeInBytes()
 
+
+# ~2 % de la RAM para páginas (96–192 MB) y 48 MB para miniaturas, entre todos los documentos.
+PAGE_POOL = Pool(max(96 << 20, min(192 << 20, _ram_bytes() // 48)))
+FAR_PAGES = 12        # páginas a más distancia de la actual pierden su imagen de vista
+THUMB_POOL = Pool(48 << 20)
+
+
+class LRU:
+    """Caché de un documento dentro de un Pool compartido (o propio si se da budget_bytes)."""
+
+    def __init__(self, budget_bytes=None, pool=None):
+        self.pool = pool if pool is not None else Pool(budget_bytes or (64 << 20))
+        self.owner = object()
+
+    @property
+    def budget(self):
+        return self.pool.budget
+
+    @property
+    def used(self):
+        return sum(v.sizeInBytes() for k, v in self.pool.d.items() if k[0] is self.owner)
+
+    @property
+    def d(self):
+        return OrderedDict((k[1:], v) for k, v in self.pool.d.items() if k[0] is self.owner)
+
+    def get(self, k):
+        k = (self.owner, *k)
+        v = self.pool.d.get(k)
+        if v is not None:
+            self.pool.d.move_to_end(k)
+        return v
+
+    def put(self, k, img: QImage):
+        k = (self.owner, *k)
+        if k in self.pool.d:
+            self.pool.used -= self.pool.d.pop(k).sizeInBytes()
+        self.pool.d[k] = img
+        self.pool.used += img.sizeInBytes()
+        self.pool.trim()
+
+    def _drop(self, pred):
+        for k in [k for k in self.pool.d if k[0] is self.owner and pred(k)]:
+            self.pool.used -= self.pool.d.pop(k).sizeInBytes()
+
     def drop_page(self, pno):
-        for k in [k for k in self.d if k[0] == pno]:
-            self.used -= self.d.pop(k).sizeInBytes()
+        self._drop(lambda k: k[1] == pno)
 
     def clear(self):
-        self.d.clear()
-        self.used = 0
+        self._drop(lambda k: True)
 
     def best_for(self, pno):
         """Cualquier imagen cacheada de la página (para mostrar mientras se re-renderiza)."""
         best = None
-        for k, v in reversed(self.d.items()):
-            if k[0] == pno:
+        for k, v in reversed(self.pool.d.items()):
+            if k[0] is self.owner and k[1] == pno:
                 if best is None or v.width() > best.width():
                     best = v
         return best
@@ -69,8 +113,8 @@ class RenderManager(QObject):
     def __init__(self, document, parent=None):
         super().__init__(parent)
         self.document = document
-        self.cache = LRU(320 * 1024 * 1024)
-        self.thumbs = LRU(96 * 1024 * 1024)
+        self.cache = LRU(pool=PAGE_POOL)
+        self.thumbs = LRU(pool=THUMB_POOL)
         self.stale = {}              # pno -> imagen antigua (para mostrar mientras se actualiza)
         self.queue = OrderedDict()   # (pno, scale) -> prioridad
         self.tqueue = OrderedDict()
@@ -134,6 +178,12 @@ class RenderManager(QObject):
             self._timer.start()
         return img
 
+    def focus(self, current):
+        """Libera las imágenes de vista de páginas lejanas (no las miniaturas)."""
+        self.cache._drop(lambda k: abs(k[1] - current) > FAR_PAGES)
+        for p in [p for p in self.stale if abs(p - current) > FAR_PAGES]:
+            del self.stale[p]
+
     def cancel_outside(self, visible: set):
         for k in [k for k in self.queue if k[0] not in visible]:
             del self.queue[k]
@@ -179,3 +229,6 @@ class RenderManager(QObject):
     def detach(self):
         self.document.remove_listener(self._on_change)
         self._timer.stop()
+        self.cache.clear()           # liberar su parte del presupuesto compartido
+        self.thumbs.clear()
+        self.stale.clear()

@@ -821,6 +821,7 @@ class MainWindow(QMainWindow):
         for i in range(self.docs.count()):
             dw = self.docs.widget(i)
             dw.document.discard_recovery()
+            dw.rm.detach()          # libera su parte de la caché compartida de imágenes
         e.accept()
 
     # ============================================================== estado

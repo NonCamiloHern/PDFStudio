@@ -600,3 +600,40 @@ def test_espeak_fallback_produces_audio(tmp_path):
     subprocess.run(["espeak-ng", "-v", "es", "-w", str(out), text], check=True, timeout=30)
     with wave.open(str(out)) as w:
         assert w.getnframes() / w.getframerate() > 1.0
+
+
+# ---------------------------------------------------------- rendimiento
+def test_memory_budget_shared_and_far_pages(win, tmp_path):
+    from pdfstudio.ui import render
+    from pdfstudio.core import document as dm
+    d = pymupdf.open()
+    for i in range(120):
+        d.new_page().insert_text((72, 72), f"Página {i} con texto", fontsize=12)
+    f1, f2 = tmp_path / "a.pdf", tmp_path / "b.pdf"
+    d.save(f1)
+    d.save(f2)
+    dw1 = win.open_path(str(f1))
+    dw2 = win.open_path(str(f2))
+    pump(200)
+    for dw in (dw1, dw2):
+        win.doc_tabs.setCurrentIndex(win.docs.indexOf(dw))
+        for p in range(0, 120, 6):
+            dw.view.go_to(p)
+            pump(15)
+    # un único presupuesto para todas las pestañas
+    assert render.PAGE_POOL.used <= render.PAGE_POOL.budget
+    assert dw1.rm.cache.used + dw2.rm.cache.used <= render.PAGE_POOL.used
+    # solo quedan imágenes de vista cerca de la página actual
+    cur = dw2.view.current
+    assert all(abs(k[0] - cur) <= render.FAR_PAGES for k in dw2.rm.cache.d)
+    # la caché de palabras está acotada
+    for p in range(120):
+        dw1.document.words(p)
+    assert len(dw1.document._text_cache) <= dm.TEXT_CACHE_PAGES
+    # cerrar una pestaña libera su parte
+    used2 = dw2.rm.cache.used
+    win.close_tab(win.docs.indexOf(dw2))
+    pump(50)
+    assert render.PAGE_POOL.used <= render.PAGE_POOL.budget and dw2.rm.cache.used == 0 and used2 >= 0
+    import pymupdf as m
+    assert m.TOOLS.store_maxsize == 128 * 1024 * 1024
