@@ -254,3 +254,36 @@ def span_at(page, pt):
             if Point(pt) in Rect(s["bbox"]):
                 return b, s
     return b, dominant_span(b)
+
+
+def replace_text(doc, page, old: str, new: str, match_case=True) -> int:
+    """Busca y reemplaza en la página línea a línea, conservando posición,
+    tamaño, color y (si es posible) la fuente de cada línea. Devuelve el
+    número de líneas modificadas."""
+    import re as _re
+    flags = 0 if match_case else _re.IGNORECASE
+    pat = _re.compile(_re.escape(old), flags)
+    todo = []
+    for b in text_blocks(page):
+        for line in b["lines"]:
+            if abs(line.get("dir", (1, 0))[1]) > .01 or not line["spans"]:
+                continue
+            text = "".join(s["text"] for s in line["spans"])
+            if pat.search(text):
+                todo.append((line, pat.sub(lambda m: new, text)))
+    if not todo:
+        return 0
+    for line, _ in todo:
+        for s in line["spans"]:
+            r = Rect(s["bbox"])
+            h = r.height * .15
+            page.add_redact_annot(Rect(r.x0 + .3, r.y0 + h, r.x1 - .3, r.y1 - h), fill=None)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    for line, text in todo:
+        span = max(line["spans"], key=lambda s: len(s["text"].strip()))
+        choice = resolve_font(doc, page, span, text)
+        tw = pymupdf.TextWriter(page.rect, color=int_to_rgb(span["color"]))
+        tw.append(Point(line["spans"][0]["origin"]), text, font=choice.font, fontsize=span["size"])
+        tw.write_text(page)
+    return len(todo)

@@ -1,0 +1,294 @@
+"""Pruebas de interfaz con eventos reales de ratón/teclado (plataforma offscreen)."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pymupdf
+import pytest
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+
+from pdfstudio.core import ops
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture
+def win(qapp, tmp_path, monkeypatch):
+    import pdfstudio.core.document as dm
+    import pdfstudio.ui.dialogs as dlg
+    monkeypatch.setattr(dm, "RECOVERY_DIR", tmp_path / "rec")
+    monkeypatch.setattr(dlg, "SIG_DIR", tmp_path / "sig")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    from PySide6.QtCore import QSettings
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(tmp_path / "cfg"))
+    from pdfstudio.ui.mainwindow import MainWindow
+    w = MainWindow()
+    w.resize(1300, 900)
+    w.show()
+    QTest.qWait(50)
+    yield w
+    for i in range(w.docs.count()):
+        w.docs.widget(i).document._saved_id = w.docs.widget(i).document._hist[-1].id if w.docs.widget(i).document._hist else None
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    w.close()
+    w.deleteLater()
+    QTest.qWait(20)
+
+
+def pump(ms=60):
+    QTest.qWait(ms)
+
+
+def vp(dw, pno, x, y):
+    return dw.view.to_view(pno, pymupdf.Point(x, y)).toPoint()
+
+
+def drag(widget, a, b, steps=6):
+    QTest.mousePress(widget, Qt.LeftButton, Qt.NoModifier, a)
+    for i in range(1, steps + 1):
+        QTest.mouseMove(widget, QPoint(a.x() + (b.x() - a.x()) * i // steps, a.y() + (b.y() - a.y()) * i // steps))
+    QTest.mouseRelease(widget, Qt.LeftButton, Qt.NoModifier, b)
+    pump()
+
+
+def types(dw, pno=0):
+    p = dw.document.page(pno)
+    return [a.type[1] for a in p.annots()]
+
+
+def test_full_workflow(win, sample, tmp_path, monkeypatch):
+    dw = win.open_path(sample)
+    pump(200)
+    v = dw.view
+    vp_ = v.viewport()
+    v.go_to(0)
+    pump()
+    # 1. Selección de texto y copia
+    drag(vp_, vp(dw, 0, 75, 108), vp(dw, 0, 300, 108))
+    assert v.sel_text and "Este" in v.selected_text()
+    assert dw.copy_text() and "Este" in QApplication.clipboard().text()
+    # 2. Resaltado arrastrando
+    win.set_tool("highlight")
+    drag(vp_, vp(dw, 0, 75, 108), vp(dw, 0, 250, 108))
+    assert types(dw) == ["Highlight"]
+    # 3. Dibujo libre
+    win.set_tool("ink")
+    drag(vp_, vp(dw, 0, 100, 600), vp(dw, 0, 200, 650))
+    assert "Ink" in types(dw)
+    # 4. Nota
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *a, **k: ("Comentario de prueba", True))
+    win.set_tool("note")
+    QTest.mouseClick(vp_, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 400, 500))
+    pump(100)
+    assert "Text" in types(dw)
+    assert v.tool == "select"   # herramienta de un uso vuelve a seleccionar
+    # 5. Texto libre con editor integrado
+    win.set_tool("text")
+    QTest.mouseClick(vp_, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 100, 700))
+    pump(100)
+    ed = dw._editor
+    assert ed is not None and ed.isVisible()
+    QTest.keyClicks(ed, "Hola desde el editor")
+    QTest.keyClick(ed, Qt.Key_Return, Qt.ControlModifier)
+    pump(100)
+    assert dw._editor is None
+    p = dw.document.page(0)
+    ft = [a for a in p.annots() if a.type[1] == "FreeText"]
+    assert ft and ft[0].info["content"] == "Hola desde el editor"
+    # 6. Mover una anotación (la nota) arrastrando
+    win.set_tool("select")
+    pg = dw.document.page(0)
+    note = [a for a in pg.annots() if a.type[1] == "Text"][0]
+    r0 = pymupdf.Rect(note.rect)
+    c = r0.tl + (r0.br - r0.tl) * .5
+    drag(vp_, vp(dw, 0, c.x, c.y), vp(dw, 0, c.x + 50, c.y + 30))
+    pump(50)
+    pg = dw.document.page(0)
+    note = [a for a in pg.annots() if a.type[1] == "Text"][0]
+    assert abs(pymupdf.Rect(note.rect).x0 - (r0.x0 + 50)) < 3
+    # 7. Eliminar la selección con Supr
+    assert v.sel_obj is not None
+    QTest.keyClick(v, Qt.Key_Delete)
+    pump()
+    assert "Text" not in types(dw)
+    # 8. Deshacer/rehacer
+    win.undo()
+    assert "Text" in types(dw)
+    win.redo()
+    assert "Text" not in types(dw)
+    # 9. Guardar y reabrir
+    out = tmp_path / "guardado.pdf"
+    assert win._write(dw, str(out))
+    assert not dw.document.dirty
+    with pymupdf.open(out) as r:
+        pg = r[0]
+        assert sorted(a.type[1] for a in pg.annots()) == ["FreeText", "Highlight", "Ink"]
+
+
+def test_inline_text_edit_and_undo_while_editing(win, sample):
+    dw = win.open_path(sample)
+    pump(200)
+    v = dw.view
+    win.set_tool("edit")
+    QTest.mouseDClick(v.viewport(), Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 90, 66))
+    pump(100)
+    ed = dw._editor
+    assert ed is not None and "título" in ed.toPlainText()
+    # Ctrl+Z dentro del editor no debe deshacer el documento ni romper nada
+    QTest.keyClick(ed, Qt.Key_Z, Qt.ControlModifier)
+    win.undo()
+    pump()
+    ed.selectAll()
+    ed.insertPlainText("Nuevo título")  # QTest.keyClicks solo admite ASCII
+    QTest.keyClick(ed, Qt.Key_Return, Qt.ControlModifier)
+    pump(150)
+    assert dw._editor is None
+    txt = dw.document.page(0).get_text()
+    assert "Nuevo título" in txt and "Página 1 título" not in txt
+    b = [b for b in dw.document.page(0).get_text("dict")["blocks"] if b.get("type") == 0
+         and "Nuevo" in b["lines"][0]["spans"][0]["text"]][0]
+    s = b["lines"][0]["spans"][0]
+    assert abs(s["size"] - 18) < .1 and s["color"] > 0
+    win.undo()
+    assert "Página 1 título" in dw.document.page(0).get_text()
+    # Clic fuera confirma el editor; cerrar la pestaña con un editor abierto no falla
+    QTest.mouseDClick(v.viewport(), Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 90, 66))
+    pump(100)
+    assert dw._editor is not None
+    QTest.mouseClick(v.viewport(), Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 300, 500))
+    pump(100)
+    assert dw._editor is None
+
+
+def test_signature_place_move_resize(win, sample, tmp_path):
+    from PySide6.QtGui import QImage, QColor
+    img = QImage(300, 100, QImage.Format_ARGB32)
+    img.fill(QColor(10, 30, 120, 255))
+    path = tmp_path / "firma.png"
+    img.save(str(path))
+    dw = win.open_path(sample)
+    pump(200)
+    dw.signature_path = str(path)
+    dw.view.set_zoom(1.0)
+    dw.view.go_to(0, pymupdf.Rect(300, 600, 310, 610), center=True)
+    pump()
+    win.set_tool("signature")
+    vpw = dw.view.viewport()
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 300, 600))
+    pump(150)
+    p = dw.document.page(0)
+    st = [a for a in p.annots() if a.type[1] == "Stamp"]
+    assert len(st) == 1
+    r = pymupdf.Rect(st[0].rect)
+    assert abs(r.width - 150) < 1 and abs(r.height - 50) < 1
+    # mover
+    drag(vpw, vp(dw, 0, r.x0 + 20, r.y0 + 20), vp(dw, 0, r.x0 + 120, r.y0 + 70))
+    p = dw.document.page(0)
+    r2 = pymupdf.Rect([a for a in p.annots() if a.type[1] == "Stamp"][0].rect)
+    assert abs(r2.x0 - (r.x0 + 100)) < 2 and abs(r2.y0 - (r.y0 + 50)) < 2
+    # redimensionar desde la esquina inferior derecha
+    drag(vpw, vp(dw, 0, r2.x1, r2.y1), vp(dw, 0, r2.x1 + 30, r2.y1 + 10))
+    p = dw.document.page(0)
+    r3 = pymupdf.Rect([a for a in p.annots() if a.type[1] == "Stamp"][0].rect)
+    assert abs(r3.width - (r2.width + 30)) < 2
+    # la imagen sigue en el aspecto tras mover/redimensionar
+    pix = dw.document.page(0).get_pixmap()
+    cx, cy = int((r3.x0 + r3.x1) / 2), int((r3.y0 + r3.y1) / 2)
+    px = pix.pixel(cx, cy)
+    assert px[2] > px[0] + 50
+
+
+def test_forms_fill(win, sample, monkeypatch):
+    dw = win.open_path(sample)
+    pump(200)
+    vpw = dw.view.viewport()
+    dw.view.set_zoom(1.0)
+    dw.view.go_to(0, pymupdf.Rect(300, 700, 310, 710), center=True)
+    pump()
+    win.set_tool("field-text")
+    drag(vpw, vp(dw, 0, 300, 700), vp(dw, 0, 480, 720))
+    win.set_tool("field-check")
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 300, 740))
+    pump(100)
+    fields = ops.form_fields(dw.document.doc)
+    assert len(fields) == 2
+    win.set_tool("select")
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 350, 710))
+    pump(100)
+    ed = dw._editor
+    assert ed is not None
+    QTest.keyClicks(ed.w, "Ana")
+    QTest.keyClick(ed.w, Qt.Key_Return)
+    pump(100)
+    QTest.mouseClick(vpw, Qt.LeftButton, Qt.NoModifier, vp(dw, 0, 305, 745))
+    pump(100)
+    f = {x["type"]: x["value"] for x in ops.form_fields(dw.document.doc)}
+    assert f["Text"] == "Ana" and f["CheckBox"] not in ("Off", False)
+
+
+def test_organizer_reorder_and_page_ops(win, sample, monkeypatch):
+    dw = win.open_path(sample)
+    pump(200)
+    win.do("organize")
+    pump(100)
+    assert dw.organizer_visible()
+    m = dw.organizer.model_
+    data = m.mimeData([m.index(4)])
+    m.dropMimeData(data, Qt.MoveAction, 0, 0, m.index(-1))
+    pump(50)
+    assert "Página 5" in dw.document.page(0).get_text()
+    dw.organizer.selectionModel().select(m.index(0), QItemSelectionModel.SelectionFlag.Select)
+    dw.organizer.selectionModel().select(m.index(1), QItemSelectionModel.SelectionFlag.Select)
+    win.do("rotate-right")
+    assert dw.document.page(0).rotation == 90 and dw.document.page(1).rotation == 90
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    win.do("delete-pages")
+    assert len(dw.document) == 3
+    win.do("blank")
+    assert len(dw.document) == 4
+    for _ in range(4):
+        win.undo()
+    assert len(dw.document) == 5 and "Página 1" in dw.document.page(0).get_text()
+
+
+def test_dirty_close_and_recovery(win, sample, tmp_path, monkeypatch):
+    dw = win.open_path(sample)
+    pump(200)
+    dw.run_edit("n", lambda d: ops.add_note(d[0], (50, 50), "x"), [0])
+    win.autosave()
+    import pdfstudio.core.document as dm
+    assert list((tmp_path / "rec").glob("*.pdf"))
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(1) or QMessageBox.Cancel)
+    assert not win.close_tab(0)
+    assert asked and win.docs.count() == 1
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Discard)
+    assert win.close_tab(0)
+    assert not list((tmp_path / "rec").glob("*.pdf"))
+
+
+def test_large_document_fast(win, tmp_path):
+    import time
+    d = pymupdf.open()
+    for i in range(1500):
+        d.new_page().insert_text((72, 72), f"Página {i + 1}", fontsize=20)
+    f = tmp_path / "grande.pdf"
+    d.save(f)
+    t = time.time()
+    dw = win.open_path(str(f))
+    pump(100)
+    assert time.time() - t < 3
+    dw.view.go_to(1200)
+    pump(300)
+    assert dw.view.current in (1199, 1200, 1201)
+    assert dw.rm.cache.used < 400 * 1024 * 1024
+    t = time.time()
+    dw.run_edit("n", lambda dd: ops.add_note(dd[1200], (50, 50), "x"), [1200])
+    dw.undo()
+    assert time.time() - t < 1

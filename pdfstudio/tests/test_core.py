@@ -261,3 +261,12 @@ def test_encrypt(sample, tmp_path):
     e.save()
     with pymupdf.open(out) as r:
         assert r.needs_pass
+
+
+def test_replace_text(sample):
+    d = Document(sample)
+    n = d.edit("r", lambda doc: sum(textedit.replace_text(doc, doc[i], "párrafo", "texto") for i in range(len(doc))))
+    assert n == 10   # «párrafo» y «párrafos» en cada página
+    assert "texto de prueba" in d.page(3).get_text() and "párrafo" not in d.page(3).get_text()
+    d.undo()
+    assert "párrafo" in d.page(3).get_text()

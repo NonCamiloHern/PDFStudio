@@ -24,7 +24,7 @@ MARGIN = 18
 HANDLE = 5
 
 ONE_SHOT = {"note", "text", "image", "signature", "stamp", "link", "snapshot", "crop", "field-text", "field-check",
-            "field-radio", "field-combo", "field-list", "field-sign", "check", "cross", "dot"}
+            "field-radio", "field-combo", "field-list", "field-sign", "check", "cross", "dot", "square"}
 MARKUP = {"highlight", "underline", "strike", "squiggly", "redact-text"}
 DRAG_CREATE = {"line", "arrow", "rect", "oval", "area", "redact", "link", "snapshot", "crop", "image",
                "field-text", "field-check", "field-radio", "field-combo", "field-list", "field-sign"}

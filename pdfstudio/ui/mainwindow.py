@@ -47,12 +47,14 @@ def ribbon_spec():
                     ("image", "Imagen", "image", T), ("link", "Enlace", "link", T), "|",
                     ("watermark", "Marca de agua", "watermark", A), ("header", "Encabezado", "header", A),
                     ("footer", "Pie", "footer", A), ("number", "Numerar", "number", A), "|",
-                    ("crop", "Recortar", "crop", T), ("bookmark-add", "Marcador", "bookmark", A)]),
+                    ("replace", "Reemplazar", "edit-text", A), ("crop", "Recortar", "crop", T),
+                    ("bookmark-add", "Marcador", "bookmark", A)]),
         ("Formularios", [("select", "Rellenar", "select", T), ("form-edit", "Editar campos", "form", T), "|",
                          ("field-text", "Texto", "field-text", T), ("field-check", "Casilla", "checkbox", T),
                          ("field-radio", "Opción", "radio", T), ("field-combo", "Desplegable", "combo", T),
                          ("field-list", "Lista", "listbox", T), ("field-sign", "Campo firma", "signature", T), "|",
                          ("check", "Visto", "check", T), ("cross", "Cruz", "cross", T), ("dot", "Punto", "dot", T),
+                         ("square", "Cuadro", "rect", T),
                          ("signature", "Firmar", "signature", T), ("signatures", "Mis firmas", "properties", A), "|",
                          ("toggle-fields", "Resaltar campos", "eye", A)]),
         ("Páginas", [("organize", "Organizar", "pages", A), ("blank", "En blanco", "blank-page", A),
@@ -293,6 +295,7 @@ class MainWindow(QMainWindow):
         self.categories.setObjectName("Segments")
         self.categories.setDrawBase(False)
         self.categories.setExpanding(False)
+        self.categories.setUsesScrollButtons(False)
         seg.addWidget(self.categories)
         seg.addStretch()
         rl.addLayout(seg)
@@ -520,6 +523,7 @@ class MainWindow(QMainWindow):
         add(QKeySequence("Escape"), self.escape)
         add(QKeySequence("Ctrl+H"), lambda: self.set_tool("hand"))
         add(QKeySequence("Ctrl+E"), lambda: self.set_tool("edit"))
+        add(QKeySequence.Replace, lambda: self.do("replace"))
 
     # ================================================================= tema
     def apply_theme(self):
@@ -527,19 +531,16 @@ class MainWindow(QMainWindow):
         theme.apply(app, self.dark)
         icons.clear_cache()
         c = theme.colors()
-        for b in self.action_buttons:
+        for b in self.findChildren(QToolButton):
             name = b.property("icon_name")
             if name:
-                b.setIcon(icons.icon(name))
+                b.setIcon(icons.icon(name, b.property("icon_color")))
         self.theme_btn.setIcon(icons.icon("sun" if self.dark else "moon"))
         for sep in self.findChildren(QFrame, "RibbonSep"):
             sep.setStyleSheet(f"color: {c['line']};")
         self.home.apply_theme()
         for i in range(self.docs.count()):
-            dw = self.docs.widget(i)
-            for b in dw.side_group.buttons():
-                pass
-            dw.view.viewport().update()
+            self.docs.widget(i).view.viewport().update()
         self.setWindowIcon(icons.icon("app", c["accent"], 128))
         self.color_btn.set_color(self.color_btn.color)
 
@@ -628,13 +629,15 @@ class MainWindow(QMainWindow):
         dw = DocumentWidget(doc, self.settings)
         dw.stateChanged.connect(self._update_state)
         dw.message.connect(self.flash)
-        dw.toolReset.connect(lambda: self.set_tool("select"))
+        dw.toolReset.connect(lambda: self.set_tool("select", finish=False))
         dw.selectionChanged.connect(self._selection_changed)
         self.docs.addWidget(dw)
         i = self.doc_tabs.addTab(dw.title)
         self.doc_tabs.setTabToolTip(i, doc.path or "Nuevo documento")
         close = QToolButton()
-        close.setIcon(icons.icon("close", theme.colors()["muted"]))
+        close.setProperty("icon_name", "close")
+        close.setProperty("icon_color", "#8e8e93")
+        close.setIcon(icons.icon("close", "#8e8e93"))
         close.setIconSize(QSize(12, 12))
         close.setFixedSize(18, 18)
         close.setAutoRaise(True)
@@ -804,7 +807,7 @@ class MainWindow(QMainWindow):
         self.status.setText(msg)
         self._flash.start(ms)
 
-    def set_tool(self, tool):
+    def set_tool(self, tool, finish=True):
         for ident, bs in self.tool_buttons.items():
             for b in bs:
                 if not ident.startswith("@"):
@@ -813,7 +816,7 @@ class MainWindow(QMainWindow):
         if dw is not None:
             if dw.organizer_visible() and tool not in ("select",):
                 dw.show_organizer(False)
-            dw.set_tool(tool)
+            dw.set_tool(tool, finish)
         self._sync_props(tool)
 
     def _sync_props(self, tool=None):
@@ -932,6 +935,8 @@ class MainWindow(QMainWindow):
             return
         v = dw.view
         if a == "organize":
+            if not dw.organizer_visible():
+                self.set_tool("select")
             dw.show_organizer(not dw.organizer_visible())
         elif a == "rotate-right":
             dw.rotate(90)
@@ -947,6 +952,8 @@ class MainWindow(QMainWindow):
         elif a == "toggle-annots":
             dw.annots.toggle.toggle()
             self.flash("Anotaciones ocultas" if not dw.rm.show_annots else "Anotaciones visibles")
+        elif a == "replace":
+            dw.replace_dialog()
         elif a in ("watermark", "header", "footer", "number"):
             dw.page_text(a)
         elif a == "bookmark-add":

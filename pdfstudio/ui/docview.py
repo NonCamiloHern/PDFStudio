@@ -79,6 +79,7 @@ class DocumentWidget(QWidget):
                                           ("annots", "Anotaciones", self.annots), ("search", "Buscar", self.search)]):
             b = QToolButton()
             b.setIcon(icons.icon(ic))
+            b.setProperty("icon_name", ic)
             b.setIconSize(QSize(20, 20))
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -163,9 +164,13 @@ class DocumentWidget(QWidget):
         """Ejecuta una edición deshacible. pages=None y structure=False => página actual."""
         if pages is None and not structure:
             pages = [self.view.current]
+        keep = self.organizer.selected_pages() if self.organizer_visible() else None
+        n = len(self.document)
         try:
             res = self.document.edit(name, fn, None if structure else pages)
             self.message.emit(name)
+            if keep and len(self.document) == n:
+                self._reselect(keep)
             return res
         except Exception as e:
             self.error(f"{name}: {e}")
@@ -194,8 +199,9 @@ class DocumentWidget(QWidget):
                "oval": "shape", "text": "text", "note": "note"}.get(tool)
         return self.styles.get(key) if key else None
 
-    def set_tool(self, tool):
-        self.finish_editor()
+    def set_tool(self, tool, finish=True):
+        if finish:
+            self.finish_editor()
         self.view.set_tool(tool)
         st = self.style_for(tool)
         if st:
@@ -265,7 +271,7 @@ class DocumentWidget(QWidget):
                     return
                 choices = [c.strip() for c in t.split(",") if c.strip()] or ["Opción 1"]
             self.run_edit("Crear campo", lambda d: ops.add_field(d[pno], kind, r, choices=choices), [pno])
-        elif tool in ("check", "cross", "dot"):
+        elif tool in ("check", "cross", "dot", "square"):
             pt = data["point"]
             col = (0, 0, 0)
 
@@ -273,6 +279,8 @@ class DocumentWidget(QWidget):
                 p = d[pno]
                 if tool == "dot":
                     p.draw_circle(pt, 3, color=col, fill=col)
+                elif tool == "square":
+                    p.draw_rect(Rect(pt.x - 4, pt.y - 4, pt.x + 4, pt.y + 4), color=col, fill=col)
                 elif tool == "check":
                     p.draw_polyline([pt + (-5, 0), pt + (-1, 5), pt + (7, -6)], color=col, width=1.6)
                 else:
@@ -603,6 +611,28 @@ class DocumentWidget(QWidget):
         self.view.viewport().update()
         return True
 
+    def replace_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Reemplazar texto")
+        f = QFormLayout(dlg)
+        a, b = QLineEdit(self.view.selected_text()), QLineEdit()
+        scope = QComboBox()
+        scope.addItems(["Página actual", "Todo el documento"])
+        f.addRow("Buscar", a)
+        f.addRow("Reemplazar por", b)
+        f.addRow("Ámbito", scope)
+        f.addRow(QLabel("Se conservan posición, tamaño y color; la fuente original se usa si contiene los glifos."))
+        f.addRow(dialogs.buttons(dlg, "Reemplazar"))
+        if dlg.exec() != QDialog.Accepted or not a.text():
+            return
+        old, new = a.text(), b.text()
+        pages = [self.view.current] if scope.currentIndex() == 0 else list(range(len(self.document)))
+
+        def op(d):
+            return sum(textedit.replace_text(d, d[p], old, new) for p in pages)
+        n = self.run_edit("Reemplazar texto", op, pages if len(pages) == 1 else None, structure=len(pages) > 1)
+        self.message.emit(f"{n or 0} líneas modificadas" if n else "Texto no encontrado")
+
     # ------------------------------------------------------------- páginas
     def selected_pages(self):
         if self.organizer is not None and self.center.currentWidget() is self.organizer:
@@ -625,6 +655,14 @@ class DocumentWidget(QWidget):
         else:
             self.center.setCurrentWidget(self.view)
         self.stateChanged.emit()
+
+    def _reselect(self, pages):
+        from PySide6.QtCore import QItemSelectionModel
+        sm = self.organizer.selectionModel()
+        m = self.organizer.model_
+        for p in pages:
+            if p < m.rowCount():
+                sm.select(m.index(p), QItemSelectionModel.SelectionFlag.Select)
 
     def organizer_visible(self):
         return self.organizer is not None and self.center.currentWidget() is self.organizer

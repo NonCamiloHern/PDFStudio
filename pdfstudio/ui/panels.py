@@ -212,6 +212,7 @@ class BookmarkPanel(QWidget):
         bar.addStretch()
         add = QToolButton()
         add.setIcon(icons.icon("plus"))
+        add.setProperty("icon_name", "plus")
         add.setToolTip("Añadir marcador en la página actual")
         add.clicked.connect(self.add)
         bar.addWidget(add)
@@ -288,6 +289,7 @@ class AnnotationPanel(QWidget):
         self.toggle = QToolButton()
         self.toggle.setCheckable(True)
         self.toggle.setIcon(icons.icon("eye"))
+        self.toggle.setProperty("icon_name", "eye")
         self.toggle.setToolTip("Mostrar u ocultar todas las anotaciones")
         self.toggle.toggled.connect(self._toggle_all)
         bar.addWidget(self.toggle)
@@ -355,6 +357,7 @@ class AnnotationPanel(QWidget):
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _toggle_all(self, hidden):
+        self.toggle.setProperty("icon_name", "eye-off" if hidden else "eye")
         self.toggle.setIcon(icons.icon("eye-off" if hidden else "eye"))
         self.dw.rm.set_show_annots(not hidden)
         self.dw.view.viewport().update()
@@ -379,6 +382,7 @@ class SearchPanel(QWidget):
         for name, step, tip in (("prev", -1, "Anterior (Mayús+F3)"), ("next", 1, "Siguiente (F3)")):
             b = QToolButton()
             b.setIcon(icons.icon(name))
+            b.setProperty("icon_name", name)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, s=step: self.step(s))
             row.addWidget(b)
