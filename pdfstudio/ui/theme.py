@@ -1,4 +1,4 @@
-"""Tema visual: neutros, bordes suaves, acentos al estilo macOS. Claro/oscuro."""
+"""Tema visual: neutros, bordes suaves, acentos al estilo macOS. Claro, Oscuro y Tahoe Blue."""
 import os
 from pathlib import Path
 
@@ -29,15 +29,27 @@ DARK = dict(bg="#1e1e20", window="#2a2a2d", surface="#2c2c2e", surface2="#333336
             accent_text="#ffffff", canvas="#161618", selection="#264f78", shadow="#00000080", danger="#ff453a",
             scroll="rgba(255, 255, 255, 0.24)", scroll_hover="rgba(255, 255, 255, 0.48)")
 
-_current = {"dark": False}
+# Tahoe Blue: azul profundo con «vidrio líquido» simulado (degradados y transparencias estáticas, sin desenfoque)
+TAHOE = dict(bg="#101C30", window="#203753", surface="#1B304B", surface2="#22395A", text="#DBE8F9",
+             muted="#9DB4D3", line="#2F4B70", hover="#294669", press="#33557F", accent="#80B6FA",
+             accent_text="#0B1626", canvas="#0B1524", selection="#2E5385", shadow="#00000099", danger="#FF7A7A",
+             scroll="rgba(219, 232, 249, 0.24)", scroll_hover="rgba(219, 232, 249, 0.48)", glass=True)
+THEMES = {"light": LIGHT, "dark": DARK, "tahoe": TAHOE}
+THEME_LABELS = (("light", "Claro"), ("dark", "Oscuro"), ("tahoe", "Tahoe Blue"))
+
+_current = {"name": "light"}
 
 
 def colors():
-    return DARK if _current["dark"] else LIGHT
+    return THEMES[_current["name"]]
+
+
+def current():
+    return _current["name"]
 
 
 def is_dark():
-    return _current["dark"]
+    return _current["name"] != "light"
 
 
 def ui_font():
@@ -167,11 +179,47 @@ QSplitter::handle {{ background: {c['line']}; }}
 QStatusBar {{ background: {c['window']}; color: {c['muted']}; }}
 QCheckBox::indicator, QRadioButton::indicator {{ width: 15px; height: 15px; }}
 QFrame#Popup {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 10px; }}
+""" + (_glass(c) if c.get("glass") else "")
+
+
+def _glass(c):
+    """Capa «Liquid Glass» simulada: degradados discretos, brillo superior y bordes translúcidos.
+    Solo reglas estáticas (sin desenfoque ni animaciones); los colores del PDF no se tocan."""
+    hi, edge = "rgba(255, 255, 255, 0.07)", "rgba(128, 182, 250, 0.22)"
+    bar = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #26425F, stop:1 {c['window']})"
+    pane = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1F3655, stop:1 {c['surface']})"
+    return f"""
+QWidget#TopBar {{ background: {bar}; border-bottom: 1px solid {edge}; }}
+QWidget#BottomBar {{ background: {bar}; border-top: 1px solid {edge}; }}
+QWidget#Ribbon {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #172A44, stop:1 {c['bg']});
+    border-bottom: 1px solid {edge}; }}
+QFrame#ReaderBar {{ background: {pane}; border-top: 1px solid {edge}; }}
+QFrame#HomeSide {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {c['window']}, stop:1 #1A2F4A);
+    border-right: 1px solid {edge}; }}
+QFrame#Card, QFrame#QuickCard, QFrame#Popup, QWidget#NavPill {{ background: {pane}; border: 1px solid {edge};
+    border-top-color: {hi}; }}
+QFrame#QuickCard:hover {{ border: 1px solid {c['accent']}; }}
+QPushButton {{ background: {pane}; border: 1px solid {edge}; }}
+QPushButton:hover {{ background: {c['hover']}; border-color: rgba(128, 182, 250, 0.45); }}
+QPushButton:pressed {{ background: {c['press']}; }}
+QPushButton:default, QPushButton#Primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #9CC6FB,
+    stop:1 {c['accent']}); color: {c['accent_text']}; border: 1px solid #A9CEFC; }}
+QToolButton:hover {{ background: rgba(128, 182, 250, 0.14); }}
+QToolButton:pressed, QToolButton:checked {{ background: rgba(128, 182, 250, 0.24); }}
+QToolButton#RibbonButton:checked {{ background: {c['selection']}; border: 1px solid {edge}; }}
+QMenu {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #22395A, stop:1 {c['surface']});
+    border: 1px solid {edge}; }}
+QDialog {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #142440, stop:1 {c['bg']}); }}
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit#Field {{ background: #142640;
+    border: 1px solid {edge}; }}
+QTabBar#Segments::tab:selected, QTabBar#DocTabs::tab:selected {{ background: {pane}; }}
+QToolTip {{ background: {c['surface']}; border: 1px solid {edge}; }}
 """
 
 
-def apply(app: QApplication, dark: bool):
-    _current["dark"] = dark
+def apply(app: QApplication, mode):
+    """Aplica un tema por nombre («light», «dark», «tahoe»); un bool se acepta por compatibilidad."""
+    _current["name"] = mode if mode in THEMES else ("dark" if mode is True else "light")
     c = colors()
     app.setStyle("Fusion")
     pal = QPalette()

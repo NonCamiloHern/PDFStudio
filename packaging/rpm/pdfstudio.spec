@@ -106,6 +106,10 @@ PYTHONPATH=%{buildroot}%{appdir}:%{buildroot}%{appdir}/vendor %{python3} -s -c \
 %{_datadir}/kio/servicemenus/pdfstudio-actions.desktop
 
 %changelog
+* Tue Dec 15 2026 PDF Studio contributors - 1.0.0-1
+- Versión estable 1.0.0. Tema opcional Tahoe Blue (azul profundo con vidrio líquido simulado);
+  los temas Claro y Oscuro no cambian.
+
 * Tue Dec 15 2026 PDF Studio contributors - 0.9.3-1
 - Lectura en voz alta con voces neuronales locales (Kokoro y Piper con sherpa-onnx), descarga
   opcional verificada, resaltado por frase, pausa, velocidad y lectura de la selección.

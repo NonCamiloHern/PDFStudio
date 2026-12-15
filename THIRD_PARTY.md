@@ -31,7 +31,7 @@ con PyMuPDF exige publicar el código fuente completo bajo AGPL, o adquirir la l
   de Fedora (`python3-pyside6`, `python3-pymupdf`).
 - pyHanko (MIT) y sus dependencias son compatibles con AGPL-3.0.
 
-## Auditoría (0.9)
+## Auditoría (0.9; revisada para 1.0.0: sin dependencias nuevas)
 Cierre completo de dependencias de Python revisado con `importlib.metadata`
 (prueba `test_dependency_licenses_compatible`): todas las licencias son compatibles con
 AGPL-3.0-or-later (MIT, BSD, Apache-2.0, PSF, MPL-2.0, HPND/MIT-CMU, LGPL/GPL de Qt).

@@ -1079,7 +1079,7 @@ class PreferencesDialog(QDialog):
         g = QWidget()
         f = QFormLayout(g)
         self.theme = QComboBox()
-        for k, v in (("system", "Según el sistema"), ("light", "Claro"), ("dark", "Oscuro")):
+        for k, v in (("system", "Según el sistema"),) + theme.THEME_LABELS:
             self.theme.addItem(v, k)
         cur = s.value("prefs/theme", None) or (("dark" if s.value("dark", False, bool) else "light")
                                                 if s.contains("dark") else "system")

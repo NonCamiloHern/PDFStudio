@@ -358,7 +358,7 @@ class HomePage(QWidget):
     def apply_theme(self):
         c = theme.colors()
         self.logo.setPixmap(icons.icon("app", c["accent"], 64).pixmap(30, 30))
-        self.open_btn.setIcon(icons.icon("open", "#ffffff"))
+        self.open_btn.setIcon(icons.icon("open", c["accent_text"]))
         self.new_btn.setIcon(icons.icon("new"))
         for b in self._tiles:
             b.setIcon(QIcon(_badge(b.property("icon_name"), c["accent"], 30)))

@@ -1,15 +1,15 @@
-# PDF Studio 0.9
+# PDF Studio 1.0
 
 Editor PDF nativo para Fedora / KDE Plasma 6 / Wayland, escrito en Python con PySide6 y PyMuPDF.
-Sin Wine ni Electron. Objetivo: la funcionalidad de PDFgear con una interfaz sobria (claro/oscuro).
+Sin Wine ni Electron. Objetivo: la funcionalidad de PDFgear con una interfaz sobria (temas Claro, Oscuro y Tahoe Blue).
 
 ## Instalar y ejecutar
 Paquetes (ver `packaging/`):
 ```bash
-packaging/rpm/build.sh                 # build/rpm/RPMS/noarch/pdfstudio-0.9.3-1.fc45.noarch.rpm
+packaging/rpm/build.sh                 # build/rpm/RPMS/noarch/pdfstudio-1.0.0-1.fc45.noarch.rpm
 sudo dnf install ./build/rpm/RPMS/noarch/pdfstudio-*.noarch.rpm
-packaging/flatpak/build-bundle.sh      # build/flatpak/pdfstudio-0.9.1.flatpak (runtime KDE 6.10)
-flatpak install --user build/flatpak/pdfstudio-0.9.1.flatpak
+packaging/flatpak/build-bundle.sh      # build/flatpak/pdfstudio-1.0.0.flatpak (runtime KDE 6.10)
+flatpak install --user build/flatpak/pdfstudio-1.0.0.flatpak
 ```
 El RPM instala lanzador, asociación con PDF, icono, metainfo y el submenú «PDF Studio» de Dolphin
 (convertir a Word/Excel/Markdown/texto, comprimir, OCR, numerar). Las preferencias
@@ -42,6 +42,12 @@ selección (estilos mixtos). Funciona también con texto girado y en páginas ro
 
 Selección de texto: arrastrar entre páginas selecciona el texto intermedio; copiar, resaltar,
 subrayar, tachar o redactar la selección es una sola operación deshacible.
+
+## Novedades 1.0
+- Primera versión estable (ver `CHANGELOG.md`; sumas en `SHA256SUMS`).
+- **Tema Tahoe Blue** (Preferencias → General → Tema): azul profundo con «vidrio líquido» simulado
+  mediante degradados y transparencias estáticas, sin desenfoque ni animaciones. Claro y Oscuro no
+  cambian y los colores del PDF nunca se alteran. Ctrl+Mayús+D sigue alternando Claro/Oscuro.
 
 ## Novedades 0.9
 - **Paquetes** RPM (Fedora 45) y Flatpak (KDE 6.10) verificados instalándolos de verdad.
@@ -85,7 +91,7 @@ mayúsculas con jerarquía normalizada. Perfiles: **Fiel** (formato, imágenes, 
 y **Optimizado para LLM** (texto compacto sin énfasis, llamadas de cita, imágenes ni comentarios).
 
 ## Estado
-Ver `ROADMAP.md` (funciones verificadas, experimentales y pendientes) y `CLAUDE.md` (arquitectura).
+Ver `ROADMAP.md` (incluye las limitaciones conocidas) (funciones verificadas, experimentales y pendientes) y `CLAUDE.md` (arquitectura).
 
 ## Licencia
 AGPL-3.0-or-later (ver `LICENSE` y `THIRD_PARTY.md`), requerida por PyMuPDF/MuPDF.

@@ -1,6 +1,6 @@
 # ROADMAP — PDF Studio
 
-Última actualización: 2026-12-15 · versión 0.9.3 · 116 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 6 nuevas en `test_v093.py`, una de ellas solo con voces instaladas).
+Última actualización: 2026-12-15 · versión **1.0.0 estable** · 119 pruebas automáticas (núcleo, conversiones, Markdown, GUI, paquetes; 3 nuevas en `test_v100.py`; 118 pasan y 1 se omite sin voces instaladas).
 Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación gráfica real en Wayland.
 **Experimental** = implementado y probado a mano o parcialmente. **Pendiente** = no implementado.
 
@@ -35,6 +35,20 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - **Avanzadas**: OCR español/inglés con capa invisible buscable (tesseract), compresión en 3 niveles, cifrado AES-256 y apertura con contraseña, redacción segura (texto, imágenes por píxeles y vectores), procesamiento por lotes.
 - **UI (rediseño 0.7, referencias Acrobat/PDFelement con estética macOS)**: inicio con barra lateral (Abrir PDF, menú Crear PDF, navegación Inicio/Todas las herramientas/Recientes), herramientas rápidas en tarjetas con insignia SVG y descripción, recientes en tabla (miniatura, carpeta, fecha, tamaño) o cuadrícula; categorías centradas con subrayado de acento; cinta compacta con icono y texto en horizontal que pasa a solo iconos si no cabe; barra inferior con navegación de página centrada, tamaño de página y deslizador de zoom; flechas SVG uniformes; claro/oscuro (Ctrl+Mayús+D) comprobado en Wayland.
 - **Antes experimentales, ahora con prueba automática**: lectura en voz alta (orden de páginas, parada al final, conmutador), Office→PDF con LibreOffice, abrir cifrado y quitar contraseña, propiedades, borrar metadatos, aplanar (deshacible), diálogos de firma (dibujar/escribir/imagen sin fondo/eliminar, permisos 600), arrastrar y soltar, abrir PNG/EPUB/XPS, editar campos (mover/borrar), mostrar/ocultar campos y anotaciones.
+
+## 1.0.0 — versión estable (verificado: `test_v100.py`, captura real en Wayland, paquetes instalados de verdad)
+- **Tema Tahoe Blue** en `ui/theme.py` (paleta `TAHOE` + capa `_glass`: degradados y bordes translúcidos
+  estáticos, sin desenfoque ni animaciones), aplicado a barras, cinta, Inicio, tarjetas, menús, diálogos,
+  barra de lectura, campos y estados hover/pulsado/marcado. Un único `stylesheet()`; Claro y Oscuro intactos.
+- Selector de tres temas (+ «Según el sistema») en Preferencias; `prefs/theme = tahoe` persiste; la clave
+  antigua `dark` (0.8) sigue funcionando; `theme.apply()` acepta nombre o bool (compatibilidad).
+- Pruebas: contraste WCAG (texto ≥ 7:1 sobre fondo/barras/paneles, ≥ 4,5:1 en estados, secundario y
+  acento), cambio de tema y hoja de estilo, persistencia y compatibilidad. Captura Wayland de Inicio y
+  editor: el PDF conserva sus colores.
+- RPM 1.0.0: `verify.sh` 0.9.3 → 1.0.0 (instalar, `rpm -V`, lote, Word, firma, GUI, actualizar,
+  desinstalar) completo. Flatpak 1.0.0: `verify.sh` 0.9.1 → 1.0.0 completo; síntesis Kokoro es/en real
+  dentro del sandbox (`pdfstudio.worker`, 24 kHz, ≈4 s por frase incluido el arranque).
+- `SHA256SUMS` de los paquetes en `build/`.
 
 ## 0.9.3 — lectura en voz alta con voces neuronales locales
 - **Motor**: sherpa-onnx 1.12.40 (Apache-2.0, con ONNX Runtime) por su API en C con ctypes (`core/tts.py`): no
@@ -236,7 +250,12 @@ Leyenda: **Verificado** = prueba automática (`pdfstudio/tests`) o comprobación
 - Word: documentos a varias columnas se exportan en orden de lectura (una columna); Excel: columnas que
   nunca coinciden en una fila y están a < 40 pt se unen.
 
-## Pendiente (1.0)
+- Tahoe Blue: el «vidrio» es simulado (sin transparencia real de ventana ni desenfoque, por rendimiento
+  y compatibilidad con Wayland); los menús emergentes usan degradados opacos.
+- Flatpak: las voces se descargan en `~/.var/app/io.github.noncamilohern.PDFStudio/data` (no se comparten
+  con las del RPM en `~/.local/share/pdfstudio/voices`).
+
+## Pendiente (posterior a 1.0)
 1. Publicación en Flathub/COPR (no se publica nada externamente sin autorización).
 2. Firmas: guardado incremental de documentos firmados, LTV (incrustar OCSP/CRL).
 3. Render por mosaicos para zoom > 400 %; impresión vectorial.

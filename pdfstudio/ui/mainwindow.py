@@ -369,6 +369,7 @@ class MainWindow(QMainWindow):
         self.resize(1320, 860)
         self.settings = QSettings("PDFStudio", "PDFStudio")
         self.dark = self.settings.value("dark", False, type=bool)
+        self.tahoe = False      # tema Tahoe Blue (variante oscura)
         self.tool_buttons = {}
         self.action_buttons = []
         self.reader = Reader(self)
@@ -752,10 +753,11 @@ class MainWindow(QMainWindow):
         if mode is None:      # preferencia de 0.8 («dark») o seguir al sistema
             mode = ("dark" if self.settings.value("dark", False, bool) else "light") \
                 if self.settings.contains("dark") else "system"
+        self.tahoe = mode == "tahoe"
         if mode == "system":
             self.dark = theme.system_is_dark()
         else:
-            self.dark = mode == "dark"
+            self.dark = mode in ("dark", "tahoe")
         self.apply_theme()
         self._autosave.start(int(self.settings.value("prefs/autosave", 45, int)) * 1000)
         conflicts = self.apply_shortcuts()
@@ -825,7 +827,7 @@ class MainWindow(QMainWindow):
     # ================================================================= tema
     def apply_theme(self):
         app = QApplication.instance()
-        theme.apply(app, self.dark)
+        theme.apply(app, "tahoe" if self.dark and self.tahoe else "dark" if self.dark else "light")
         icons.clear_cache()
         c = theme.colors()
         for b in self.findChildren(QToolButton):
@@ -847,6 +849,7 @@ class MainWindow(QMainWindow):
 
     def toggle_theme(self):
         self.dark = not self.dark
+        self.tahoe = False
         self.settings.setValue("dark", self.dark)
         self.settings.setValue("prefs/theme", "dark" if self.dark else "light")
         self.apply_theme()
